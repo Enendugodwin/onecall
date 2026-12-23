@@ -1,5 +1,51 @@
 # ONECALL — Development Log
 
+## 2026-12-23 (later) — Demo Mode + LLM-generated SMS information
+
+### Completed
+
+- **Demo Mode** (`DEMO_MODE=true` by default): new `/api/demo/*` router (`app/api/demo.py`, mounted
+  only when enabled) and `app/services/demo.py`.
+  - **8 guided scenarios** run server-side through the real orchestrator/tools: Roadside rescue,
+    Electrician at Yaba, Provider declines → fallback, Location correction, Emergency (simulated),
+    One call two needs, Talk to GTBank customer support, Recipe by SMS. Each returns the full
+    transcript and a public-safe summary (booking/offers, incident, route, notifications, suppressed
+    handoff).
+  - **Interactive simulator**: `POST /api/demo/sessions` (fictional `+1 555 01xx` caller, synthetic
+    `Call` with `direction="demo"`, `to_number="demo-mode"`), `POST /sessions/{id}/messages`,
+    `POST /sessions/{id}/provider-action` (accept/decline through the real dispatch engine using the
+    offer's provider identity), `POST /sessions/{id}/end`.
+  - **Safety rails**: demo sessions use a dedicated orchestrator whose sender is `DemoModeSender`
+    (records `simulated`, never calls Twilio SMS even when configured); any `pending_handoff` from
+    live emergency/routing modes is popped, stored as `demo_suppressed_handoff`, recorded as a system
+    event and returned to the UI — no real dialling. Demo calls appear in `/ops` marked *Demo Mode*;
+    `health.demo_mode` reports the flag.
+- **Frontend `/demo`** (`DemoConsole.tsx`): Twilio-console-styled interactive demo — guided scenario
+  list with Run buttons, phone-style transcript with quick replies, provider offer box with
+  "Provider accepts / declines", live backend-state panel (booking badge, tracking link, incident
+  with simulated label, notifications with simulated status, suppressed-handoff notice). Linked from
+  the header nav ("Interactive demo"), footer and the landing hero CTA. Graceful "Demo Mode is
+  disabled on this server" state on 404.
+- **LLM-generated SMS information**: `knowledge_sources.source` column (migration
+  `fdd7fc04f4db`, `server_default='seed'`). `send_information_sms` now accepts `title`, `sms_body`
+  and `summary`; when no stored entry matches, the LLM agent drafts them, the backend validates
+  (≥ 25 chars, ≤ 600 truncated, summary derived if missing), stores the entry with
+  `source="llm_agent"` and unique slug, and sends it labelled `[ONECALL AI-generated info]`. Stored
+  entries always take priority; generated entries are reused by later calls including scripted mode;
+  System prompt rule 13 rewritten (generate safe practical content only; no medical/legal/financial/
+  emergency/dangerous content; honest delivery reporting). `/ops → Directory` shows an
+  `AI-GENERATED` chip.
+- **Tests:** 162 passing (`test_demo_mode.py` 13 new; `test_knowledge_sms.py` 8 → 12; others
+  unchanged). Frontend `npm run build` passes with 7 routes (`/demo` added). Dev DB migrated to
+  `fdd7fc04f4db`.
+
+### Still outstanding
+
+- Twilio: waiting for `TWILIO_ACCOUNT_SID` (and optionally `TWILIO_AUTH_TOKEN`) to use the API key
+  already supplied; test number +234 813 901 6512 noted. No tunnel tool installed yet
+  (`cloudflared`/`ngrok` absent) — install when configuring the number webhook.
+- No real Twilio call or SMS delivered yet.
+
 ## 2026-12-23 — Live connections, directory routing, SMS information, Twilio-style console
 
 ### Completed

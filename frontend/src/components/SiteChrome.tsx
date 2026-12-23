@@ -7,6 +7,9 @@ export function SiteHeader() {
       <div className="container-page flex h-16 items-center justify-between gap-4">
         <Brand />
         <nav className="hidden items-center gap-7 text-sm font-medium text-mist-400 md:flex" aria-label="Primary">
+          <Link className="transition-colors hover:text-mist-50" href="/demo">
+            Interactive demo
+          </Link>
           <a className="transition-colors hover:text-mist-50" href="/#how">
             How it works
           </a>
@@ -44,6 +47,11 @@ export function SiteFooter() {
         <div className="flex flex-wrap gap-x-10 gap-y-4 text-sm text-mist-400">
           <div className="space-y-2">
             <p className="text-xs font-semibold uppercase tracking-wider text-mist-500">Product</p>
+            <p>
+              <Link className="hover:text-mist-100" href="/demo">
+                Interactive demo
+              </Link>
+            </p>
             <p>
               <a className="hover:text-mist-100" href="/#how">
                 How it works

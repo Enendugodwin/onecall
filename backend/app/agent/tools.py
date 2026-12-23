@@ -178,6 +178,22 @@ class SendInformationSmsInput(BaseModel):
     query: str = Field(
         description="The caller's words for what they want information about, e.g. 'jollof rice' or 'I want to cook a meal'."
     )
+    title: str | None = Field(
+        default=None,
+        description="Short title for LLM-generated information, e.g. 'Creamy Tomato Pasta'. Only needed when no stored entry matched.",
+    )
+    sms_body: str | None = Field(
+        default=None,
+        description=(
+            "LLM-generated SMS text for a request that is not in the library yet: concise plain text with the "
+            "ingredients and short steps (or key points), at most about 500 characters, no emoji or markdown. "
+            "The backend validates it, stores it in the SMS information library (source='llm_agent') and sends it."
+        ),
+    )
+    summary: str | None = Field(
+        default=None,
+        description="One short spoken sentence summarising the generated content (e.g. the ingredients) for the voice reply.",
+    )
 
 
 class EscalateToHumanInput(BaseModel):
@@ -717,6 +733,23 @@ def tool_route_call_to_contact(ctx: ToolContext, payload: RouteCallToContactInpu
 def tool_send_information_sms(ctx: ToolContext, payload: SendInformationSmsInput) -> dict:
     lookup = knowledge.lookup_knowledge(ctx.db, payload.query)
     matched = lookup["matched"]
+    generated = False
+
+    # The LLM agent may generate content on demand for requests that are not in
+    # the library yet. Stored entries always take priority when they match.
+    if matched is None and payload.sms_body and payload.sms_body.strip():
+        try:
+            matched = knowledge.store_generated_entry(
+                ctx.db,
+                title=payload.title or payload.query,
+                sms_body=payload.sms_body,
+                summary=payload.summary,
+                query=payload.query,
+            )
+        except ValueError as exc:
+            raise ToolError("invalid_sms_content", str(exc)) from exc
+        generated = True
+
     if matched is None:
         return {
             "found": False,
@@ -726,7 +759,15 @@ def tool_send_information_sms(ctx: ToolContext, payload: SendInformationSmsInput
             "summary": "",
             "sms_preview": "",
             "is_demo": True,
+            "source": None,
+            "generated": False,
+            "candidate_hint": (
+                "No stored entry matched. If the caller asked for something safe and practical you can help with "
+                "(e.g. a dish or simple how-to), call send_information_sms again with the caller's query plus "
+                "title, sms_body and summary to generate and store it. Otherwise offer the candidate titles."
+            ),
         }
+
     record = knowledge.send_knowledge_sms(ctx.db, ctx.sender, caller=ctx.caller, entry=matched)
     ctx.db.flush()
     state = ctx.state
@@ -741,10 +782,14 @@ def tool_send_information_sms(ctx: ToolContext, payload: SendInformationSmsInput
         "summary": matched.summary,
         "sms_preview": knowledge.build_sms_body(matched)[:200],
         "is_demo": matched.is_demo,
+        "source": matched.source,
+        "generated": generated,
         "candidates": [],
         "note": (
-            "delivery='sent' means the SMS was handed to Twilio; 'simulated' means SMS is not "
-            "connected in this demo and nothing reached the caller's phone; 'failed' means the send failed."
+            "source='seed' is a stored demo entry; source='llm_agent' is text you generated and saved to the SMS "
+            "information library. delivery='sent' means the SMS was handed to Twilio; 'simulated' means SMS is "
+            "not connected (normal demo or Demo Mode) and nothing reached the caller's phone; 'failed' means the "
+            "send failed."
         ),
     }
 
@@ -944,7 +989,7 @@ TOOL_SPECS: list[ToolSpec] = [
     ),
     ToolSpec(
         "send_information_sms",
-        "Look up a stored information entry (for example a recipe's ingredients and steps) and send it to the caller by SMS. Returns the stored summary and the truthful delivery status ('sent', 'simulated' or 'failed'). Never invent ingredients or facts: only use the returned entry, and if nothing matches, offer the candidate titles instead.",
+        "Send the caller practical information by SMS (recipes, ingredients, short how-tos). Call first with the caller's query: a stored library entry may match (source='seed' or a previously generated 'llm_agent' entry). If found=false, the LLM agent should compose safe, concise content itself and call again with title, sms_body (ingredients and short steps, <= ~500 chars) and summary; the backend validates it, saves it to the SMS information library and sends it. Returns the stored summary and the truthful delivery status ('sent', 'simulated' or 'failed'). Never generate medical, legal, financial or safety-critical advice, and never claim a text was sent unless delivery='sent'.",
         SendInformationSmsInput,
         tool_send_information_sms,
     ),

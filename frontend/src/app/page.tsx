@@ -114,20 +114,27 @@ export default function HomePage() {
 
             <div className="flex flex-wrap items-center gap-3">
               {voiceNumber ? (
-                <a href={`tel:${voiceNumber.replace(/\s+/g, "")}`} className="btn-primary px-5 py-3 text-base">
-                  <PhoneIcon className="h-5 w-5" />
-                  Call ONECALL · {voiceNumber}
-                </a>
+                <>
+                  <a href={`tel:${voiceNumber.replace(/\s+/g, "")}`} className="btn-primary px-5 py-3 text-base">
+                    <PhoneIcon className="h-5 w-5" />
+                    Call ONECALL · {voiceNumber}
+                  </a>
+                  <Link href="/demo" className="btn-ghost px-5 py-3 text-base">
+                    Try the interactive demo
+                    <ArrowRightIcon className="h-4 w-4" />
+                  </Link>
+                </>
               ) : (
-                <a href="#how" className="btn-primary px-5 py-3 text-base">
-                  <PhoneIcon className="h-5 w-5" />
-                  See how a call works
-                </a>
+                <>
+                  <Link href="/demo" className="btn-primary px-5 py-3 text-base">
+                    Try the interactive demo
+                    <ArrowRightIcon className="h-4 w-4" />
+                  </Link>
+                  <a href="#how" className="btn-ghost px-5 py-3 text-base">
+                    See how it works
+                  </a>
+                </>
               )}
-              <a href="#services" className="btn-ghost px-5 py-3 text-base">
-                Explore services
-                <ArrowRightIcon className="h-4 w-4" />
-              </a>
             </div>
 
             <dl className="grid max-w-lg grid-cols-3 gap-4 pt-2">

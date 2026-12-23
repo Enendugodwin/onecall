@@ -33,6 +33,20 @@ class SimulatedSender:
         return NotificationStatus.SIMULATED, None, None
 
 
+class DemoModeSender:
+    """Sender used by Demo Mode sessions: never contacts a real handset.
+
+    Every notification is recorded with status ``simulated`` and a
+    ``demo-mode`` marker, even when real Twilio SMS is configured.
+    """
+
+    mode = "simulated"
+
+    def send(self, to: str, body: str) -> tuple[str, str | None, str | None]:
+        logger.info("DEMO-MODE SMS (not sent) to=%s body=%s", _mask_phone(to), body[:120])
+        return NotificationStatus.SIMULATED, "demo-mode", None
+
+
 class TwilioSender:
     mode = "twilio"
 

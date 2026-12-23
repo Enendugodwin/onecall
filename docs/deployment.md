@@ -150,6 +150,13 @@ Twilio phone number with Voice capability, and a public HTTPS/WSS endpoint (VPS 
   the Auth Token is available (recommended).
 - Never commit `.env`; rotate keys shared in chat.
 
+### Demo Mode in production
+
+`DEMO_MODE=true` (default) exposes `/api/demo/*` and `/demo`: visitors can create synthetic demo
+calls and bookings in your database without auth. That is ideal for hackathon judging. For a real
+launch set `DEMO_MODE=false` in `.env` and restart the backend — the endpoints then return 404 and
+the `/demo` page shows "Demo mode is disabled on this server".
+
 ### Optional: live emergency connection and call routing
 
 Defaults are `simulated` (no external call). To enable real connections:

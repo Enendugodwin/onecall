@@ -81,6 +81,27 @@ emergency number for testing.
    - **Live (`CALL_ROUTING_MODE=bridge`):** *"I'm calling GTBank Customer Support (Demo) for you now and connecting them to you. Please stay on the line."* → ONECALL dials the directory number, the responder hears *"Call from ONECALL. A caller would like to speak with GTBank Customer Support (Demo). Connecting you now."*, both join a conference.
 2. `/ops → Directory`: call routing history shows the route with its real status; the **Contact directory** lists the seeded entries (`DEMO ENTRY`). The seeded numbers are fictional `+1 555 01xx` placeholders — update a contact with the verified official line via `PATCH /api/ops/directory/{id}` (or the API shown in `docs/deployment.md`) before expecting a real connection.
 
+## Demo G — Demo Mode in the browser (no phone needed)
+
+Open **`/demo`**:
+
+1. **Guided scenarios** — click **Run** on any card (Roadside rescue, Electrician at Yaba, Provider
+   declines → fallback, Location correction, Emergency (simulated), One call two needs, Talk to
+   GTBank customer support, Recipe by SMS). The whole call runs server-side through the real
+   orchestrator and tools; the transcript appears in the phone panel and the **Live backend state**
+   panel shows the resulting booking (status, reference, provider, offers), incident, notifications
+   and any suppressed handoff. The same booking and call appear in `/ops` (call marked *Demo Mode*).
+2. **Interactive simulator** — press **Start demo call**, then type as the caller (or tap a quick
+   line such as *"My car just broken down around Lekki-Epe Expressway."* → *"Yes, I'm safe."* →
+   *"Yes, please."*). When an offer is pending, the **Provider offer waiting** box appears in the
+   phone panel: press **Provider accepts** or **Provider declines** — these use the real booking
+   engine, so the caller's next *"Did they accept?"* reflects the database truth. Press **End call**
+   to close the synthetic call.
+3. **Safety labels** — the page header shows **Demo mode**, the notice explains synthetic calls /
+   simulated SMS / suppressed handoffs, and every demo call uses a fictional `+1 555 01xx` number.
+   Running a scenario while live emergency/routing is configured shows *"Demo safety: a live handoff
+   was suppressed — no real call was placed."*
+
 ## Demo F — "I want to cook a meal" (SMS information)
 
 1. Caller: *"I want to cook a meal."* → *"I can text you a recipe. I have Beans Porridge, Egusi Soup, Jollof Rice, Nigerian Fried Rice, Pancakes or Tomato Stew. Which one would you like?"*
@@ -88,6 +109,7 @@ emergency number for testing.
    - **Twilio SMS configured:** *"Done — I've texted you the Jollof Rice recipe with the ingredients and steps. Enjoy!"* The SMS contains `[ONECALL demo info] Jollof Rice (serves 4). Ingredients: … Steps: …`.
    - **SMS not configured (simulated):** *"SMS delivery isn't connected in this demo, so I can't text it yet — but here are the ingredients for Jollof Rice: long-grain rice, ripe tomatoes, red bell pepper, …"* The attempt is recorded as `simulated`; the agent never claims a text arrived.
    - Also works directly: *"Text me the ingredients for pancakes."* → the SMS body is stored, labelled demo content; `/ops → Directory` lists the SMS information library.
+   - **LLM-generated recipes / how-tos (when the hosted LLM agent is active):** ask for something not in the library, e.g. *"How do I cook pasta?"* → the agent first checks the library (`found=false` + candidate titles), then writes the SMS itself (title, ingredients + short steps, spoken summary) and calls the tool again; the backend validates it, saves it to the library with source **AI-GENERATED** (visible in `/ops → Directory`) and sends it labelled `[ONECALL AI-generated info]`. Asking again later serves the stored entry. Without an LLM key (scripted mode) unknown dishes get the candidate list instead — the scripted adapter never invents content.
 
 ---
 
@@ -142,7 +164,7 @@ Recording checklist:
 | Architecture diagram | ✅ Mermaid diagrams in `docs/architecture.md` |
 | Provider portal (accept/decline/ETA/status) | ✅ Implemented and browser-verified; covered by API/E2E tests |
 | Operations dashboard (bookings, incidents, providers, audit, live updates) | ✅ Implemented and browser-verified |
-| Automated tests | ✅ 145 backend tests passing (offline); frontend `next build` passes |
+| Automated tests | ✅ 162 backend tests passing (offline); frontend `next build` passes |
 | Public YouTube demo (under 3 minutes) | ☐ Record after the Twilio number is live |
 | Devpost description | ✅ Draft in `docs/devpost-submission.md` (add final links) |
 | Judges' test access (phone number or hosted outbound trigger, credentials) | ☐ Deploy with `docker compose`, add Twilio number, list demo accounts in Devpost |

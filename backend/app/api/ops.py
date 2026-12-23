@@ -286,6 +286,7 @@ def list_calls(
                     "service_type": state.get("service_type"),
                     "booking_id": state.get("booking_id"),
                     "emergency_incident_id": state.get("emergency_incident_id"),
+                    "demo": bool(state.get("demo_mode")),
                 },
             }
         )

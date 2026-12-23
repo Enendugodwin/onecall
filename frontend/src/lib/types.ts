@@ -25,6 +25,7 @@ export interface HealthInfo {
   emergency_destination_label: string | null;
   emergency_destinations_configured: number;
   call_routing_mode: string;
+  demo_mode: boolean;
   provider_search: string;
 }
 
@@ -247,7 +248,89 @@ export interface KnowledgeEntryDto {
   summary: string;
   sms_body: string;
   is_demo: boolean;
+  source: string;
   active: boolean;
+}
+
+export interface DemoScenario {
+  id: string;
+  title: string;
+  blurb: string;
+  tag: string;
+  turns: number;
+  provider_actions: string[];
+}
+
+export interface DemoScenariosResponse {
+  demo_mode: boolean;
+  scenarios: DemoScenario[];
+  notice: string;
+  greeting: string;
+}
+
+export interface DemoTranscriptItem {
+  role: "caller" | "oncall" | "provider" | "system" | string;
+  text: string;
+  at?: string;
+}
+
+export interface DemoPendingOffer {
+  offer_id: string;
+  booking_id: string;
+  provider_id: string;
+  provider_name: string;
+  amount_minor: number;
+  amount_display: string;
+  eta_minutes: number;
+  sequence: number;
+  expires_at: string;
+}
+
+export interface DemoNotification {
+  id: string;
+  status: string;
+  body: string;
+  created_at: string;
+}
+
+export interface DemoSummary {
+  demo: boolean;
+  flow: string | null;
+  stage: string | null;
+  booking: BookingDto | null;
+  incident: IncidentDto | null;
+  pending_offer: DemoPendingOffer | null;
+  route: CallRouteDto | null;
+  notifications: DemoNotification[];
+  suppressed_handoff: { kind?: string; mode?: string } | null;
+}
+
+export interface DemoSayResponse {
+  reply: string;
+  suppressed_handoff: { kind?: string; mode?: string } | null;
+  summary: DemoSummary;
+}
+
+export interface DemoProviderActionResponse {
+  ok: boolean;
+  message: string;
+  summary: DemoSummary;
+}
+
+export interface DemoScenarioRunResponse {
+  scenario: DemoScenario;
+  session_id: string;
+  phone_masked: string;
+  transcript: DemoTranscriptItem[];
+  summary: DemoSummary;
+}
+
+export interface DemoSessionStart {
+  session_id: string;
+  call_id: string;
+  phone_masked: string;
+  greeting: string;
+  notice: string;
 }
 
 export interface CallDto {
@@ -266,5 +349,6 @@ export interface CallDto {
     service_type: string | null;
     booking_id: string | null;
     emergency_incident_id: string | null;
+    demo?: boolean;
   };
 }

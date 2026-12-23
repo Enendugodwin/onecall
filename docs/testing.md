@@ -3,7 +3,7 @@
 ## How to run
 
 ```bash
-# Backend - 145 tests, no network, no credentials required
+# Backend - 162 tests, no network, no credentials required
 cd backend
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
@@ -24,9 +24,9 @@ requests and a WebSocket client that speaks the Conversation Relay protocol.
 
 | Suite | Result |
 | --- | --- |
-| `pytest -q` (backend) | **145 passed**, 0 failed — 92 s — Python 3.12.10, SQLAlchemy 2.1.10, FastAPI 0.168.4, Windows 11 |
+| `pytest -q` (backend) | **162 passed**, 0 failed — 104 s — Python 3.12.10, SQLAlchemy 2.1.10, FastAPI 0.168.4, Windows 11 |
 | `npm run build` (frontend) | **Compiled successfully**; TypeScript check passed; 6 routes generated (Next.js 16.5.3, Twilio-Console-style light theme) |
-| Live browser check | Landing, `/provider`, `/ops`, `/track/[id]` driven in Chromium against a running backend; full call → offer → accept → tracking flow verified |
+| Live browser check | Landing, `/demo`, `/provider`, `/ops`, `/track/[id]` driven in Chromium against a running backend; full call → offer → accept → tracking flow and a guided Demo Mode scenario verified |
 | Live WebSocket check | Real `uvicorn` process driven by a Conversation Relay client: roadside, electrician + accept, emergency, towing decline → fallback → complete; sweeper timeout fallback observed |
 
 ## Test inventory
@@ -44,7 +44,8 @@ requests and a WebSocket client that speaks the Conversation Relay protocol.
 | `tests/test_notifications.py` | 7 | Money and message formatting, tracking links, simulated delivery recording, failed/exploding sender recorded without breaking acceptance, sender selection by configuration, API-key credentials enabling REST features without an Auth Token |
 | `tests/test_emergency_connect.py` | 9 | Config resolution + destination validation (live mode refused without credentials → simulated); default stays simulated with no handoff; **live transfer** WS dialog → `end` handoff → `<Dial><Number>…` TwiML → dial-action completed/no-answer outcomes; **live bridge** → `calls.create` on the caller's behalf → conference TwiML → token-protected responder TwiML → outbound status callbacks (connected/completed/no-answer redirect); caller hang-up cancels outbound leg; immediate outbound failure; live-mode guard blocks dispatch claims; signed `/twiml/connect-action` with `HandoffData`; token scope separation |
 | `tests/test_call_routing.py` | 12 | Directory alias lookup + phone validation; simulated routing reads the number with no route; unknown contact; weak vs strong routing phrases; inactive contact; **live transfer** routing WS → handoff → `<Dial>` → completed/failed; **live bridge** routing → outbound call + conference + responder TwiML + status callbacks + hang-up cancel; routing config resolution; ops directory/knowledge/routes API + RBAC + audit; health reports modes |
-| `tests/test_knowledge_sms.py` | 8 | Recipe lookup/keyword scoring/candidates; demo-labelled SMS body limit; `send_information_sms` simulated notification recorded; cook-a-meal → ask → choose flow; unknown choice keeps asking; direct recipe request; SMS sent via injected sender ("Done — I've texted you…"); failed SMS reported honestly with ingredients read aloud |
+| `tests/test_knowledge_sms.py` | 12 | Recipe lookup/keyword scoring/candidates; demo-labelled SMS body limit; `send_information_sms` simulated notification recorded; cook-a-meal → ask → choose flow; unknown choice keeps asking; direct recipe request; SMS sent via injected sender; failed SMS reported honestly; **LLM-generated SMS content** stored with `source="llm_agent"` and AI-generated label, stored entries take priority over LLM drafts, generated entries reused by scripted mode, validation/min-length/slug-uniqueness/invalid-content tool error |
+| `tests/test_demo_mode.py` | 13 | `/api/demo/*` 404 when `DEMO_MODE=false`; scenario catalogue; all 8 guided scenarios (roadside accept, electrician, emergency simulated + location, multi-intent, decline→fallback, location correction, bank routing honest in simulated mode, recipe SMS uses demo sender not the real sender); interactive session with provider decline/accept/truthful tracking/end-call lock; validation errors; **live handoff suppression and zero dialling with live emergency/routing config** |
 | `tests/test_api.py` | 9 | Provider availability toggling changes discovery; portal offer accept + job lifecycle + invalid transitions + cross-provider denial; decline via API triggers fallback; ops overview/bookings/events/calls/providers/cancel/audit; incident acknowledge/close; provider verification updates; caller tracking/cancel/409/404; security headers; login rate limiting |
 | `tests/test_e2e_roadside.py` | 1 | **Complete roadside booking** through the Conversation Relay WebSocket → provider portal REST → caller tracking → provider job lifecycle → completion → notifications → ops dashboard records → completed-call cleanup |
 
@@ -66,7 +67,8 @@ full lifecycle.
 | Reliability | LLM timeout, notification failure, tool failure, reconnect | `test_llm_agent.py`, `test_notifications.py`, `test_voice_relay.py::test_reconnect_reuses_existing_conversation`; database failure returns safe errors via exception handling |
 | Concurrency | simultaneous calls and offers | Not stress-tested with a load generator; covered structurally by per-call conversations, unique offer/booking constraints and idempotency. Run a k6/Locust pass on the deployed stack before the final demo. |
 | Live connections | emergency/routing transfer + bridge | `test_emergency_connect.py`, `test_call_routing.py` (protocol & state with a fake Twilio telephony client) |
-| SMS information | recipe lookup, delivery honesty | `test_knowledge_sms.py` |
+| SMS information | recipe lookup, LLM-generated content, delivery honesty | `test_knowledge_sms.py` |
+| Demo Mode | scenarios, interactive session, provider actions, safety | `test_demo_mode.py` |
 
 ## Not verified by the automated suite (requires credentials / infrastructure)
 

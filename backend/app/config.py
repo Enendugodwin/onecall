@@ -103,6 +103,13 @@ class Settings(BaseSettings):
     seed_demo_data: bool = True
     demo_password: str = "OneCall-Demo-2027!"
 
+    # --- Demo mode ---------------------------------------------------------
+    # Exposes /api/demo/* and the /demo page: guided scenarios and an interactive
+    # in-browser call simulator that drive the real orchestrator/tools/database.
+    # Demo sessions use fictional +1 555 01xx phone numbers, never send real SMS
+    # and never execute live call handoffs. Set false to disable for production.
+    demo_mode: bool = True
+
     # --- Rate limiting -----------------------------------------------------
     rate_limit_enabled: bool = True
     rate_limit_per_minute: int = 600
@@ -233,6 +240,11 @@ class Settings(BaseSettings):
             logger.warning(
                 "LIVE call routing is active (mode=%s). Transfers go to numbers in the contact directory.",
                 self.resolved_call_routing_mode,
+            )
+        if self.demo_mode:
+            logger.info(
+                "DEMO_MODE is enabled: /api/demo/* and /demo are publicly reachable and can create "
+                "demo calls/bookings. Set DEMO_MODE=false to disable."
             )
         if self.environment == "production":
             if self.jwt_secret == "dev-only-change-me" or len(self.jwt_secret) < 24:

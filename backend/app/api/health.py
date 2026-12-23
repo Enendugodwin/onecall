@@ -38,6 +38,7 @@ def _health_payload(request: Request, db: Session) -> dict:
         ),
         "emergency_destinations_configured": len(settings.emergency_destinations),
         "call_routing_mode": settings.resolved_call_routing_mode,
+        "demo_mode": settings.demo_mode,
         "provider_search": "postgis" if ctx.engine.dialect.name == "postgresql" else "haversine-python",
     }
 

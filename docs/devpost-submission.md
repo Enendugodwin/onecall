@@ -55,8 +55,15 @@ tell the truth about the status at every step.
 - **Beyond bookings:** a verified **contact directory** lets callers say "I need to talk to GTBank
   customer support" and be transferred/bridged to that line (or hear the stored number when routing
   is simulated); an **SMS information library** texts recipes and ingredients ("I want to cook a
-  meal" → "Jollof rice") with honest delivered/simulated/failed reporting. Live emergency connection
-  (`transfer` or outbound `bridge`) is opt-in with hard safety defaults; the demo stays simulated.
+  meal" → "Jollof rice") with honest delivered/simulated/failed reporting. Stored recipes are served
+  first; for anything else the **LLM agent generates the SMS itself** (ingredients, short steps and
+  a spoken summary), the backend validates it, saves it to the library and labels it AI-generated so
+  later calls reuse it. Live emergency connection (`transfer` or outbound `bridge`) is opt-in with
+  hard safety defaults; the demo stays simulated.
+- **Demo Mode (`/demo`):** judges can try everything without a phone: one-click guided scenarios and
+  an interactive in-browser call simulator that drive the real orchestrator, tools and database, with
+  a live backend-state panel and "act as the provider" accept/decline buttons — using synthetic
+  `+1 555 01xx` calls that never send real SMS or dial out.
 - **AI orchestration:** a central orchestrator runs deterministic emergency rules first, then either a
   hosted OpenAI-compatible model with function calling (23 typed backend tools) or a clearly labelled
   deterministic telephone-dialogue adapter when no API key is configured. A post-generation guard
@@ -72,7 +79,7 @@ tell the truth about the status at every step.
   SQLite dev/tests.
 - **Stack:** Python 3.12, FastAPI, Pydantic, SQLAlchemy 2, Alembic; PostgreSQL + PostGIS; Next.js 16,
   React 19, TypeScript, Tailwind CSS 4; Twilio SMS; Docker Compose + Nginx.
-- **Testing:** 145 backend tests covering rules, provider search, state machine, dispatch/fallback,
+- **Testing:** 162 backend tests covering rules, provider search, state machine, dispatch/fallback,
   scripted dialogue, emergency workflows, live emergency transfer/bridge and directory routing
   handoffs, SMS recipe delivery honesty, LLM tool calling with a fake client (including a
   misbehaving model that tries to skip approval), truth guard, signatures, RBAC/IDOR, notifications,
@@ -103,7 +110,7 @@ tell the truth about the status at every step.
   confirmation.
 - The UI is a cohesive, responsive dark-navy product across landing, tracking, provider portal and
   operations dashboard, not a generic template.
-- 145 automated tests, including a misbehaving-LLM test proving approval cannot be bypassed.
+- 162 automated tests, including a misbehaving-LLM test proving approval cannot be bypassed.
 
 ## What we learned
 

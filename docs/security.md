@@ -135,8 +135,20 @@ service requests, so the bar is "minimise, protect, audit".
 - **SMS honesty.** `send_information_sms` only sends stored knowledge bodies (labelled `[ONECALL demo
   info]` for demo entries, truncated to 600 chars) and returns the real delivery status; simulated or
   failed sends are reported as not delivered (the agent reads the summary instead).
-- **Demo placeholders.** Seeded directory numbers live in the reserved fictional `+1 555 0100–0199`
-  range; recipes are demonstration content. Both are labelled in the UI and API.
+- **Demo Mode safety.** `/api/demo/*` is mounted only when `DEMO_MODE=true` (default for the
+  hackathon; set false for production). Demo sessions use fictional `+1 555 01xx` numbers, their own
+  orchestrator with `DemoModeSender` (never sends real SMS even when Twilio is configured), and any
+  live call handoff requested by the agent is suppressed (no dialling) and reported as
+  `suppressed_handoff`. The endpoints are public but rate-limited like the rest of the API and can
+  create only synthetic calls/bookings.
+- **LLM-generated SMS content.** Generated entries are drafted by the LLM agent through the
+  `send_information_sms` tool, validated and bounded by the backend (min 25 / max 600 chars, summary
+  derived if missing), stored with `source="llm_agent"`, and always labelled
+  `[ONECALL AI-generated info]` in the SMS. The tool is the only path to send; the prompt forbids
+  medical/legal/financial/emergency/dangerous content; delivery status is reported honestly and
+  never claimed as sent unless the sender returned `sent`.
+- **Demo placeholders.** Seeded directory numbers live in the reserved fictional `+1 555 01xx`
+  range; seeded recipes are demonstration content. Both are labelled in the UI and API.
 
 ## 3. Emergency honesty controls
 

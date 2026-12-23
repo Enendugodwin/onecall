@@ -15,7 +15,7 @@ from .config import Settings
 from .database import make_engine, make_session_factory
 from .events import EventHub
 from .models import Base
-from .services.notifications import NotificationSender, build_sender
+from .services.notifications import DemoModeSender, NotificationSender, build_sender
 from .voice.emergency_connector import TelephonyClient, build_telephony_client
 
 
@@ -28,6 +28,8 @@ class AppContext:
     sender: NotificationSender
     orchestrator: Orchestrator
     telephony: TelephonyClient | None = None
+    demo_sender: NotificationSender | None = None
+    demo_orchestrator: Orchestrator | None = None
 
     @contextmanager
     def session(self) -> Iterator[Session]:
@@ -62,6 +64,10 @@ def build_context(
     sender = sender or build_sender(settings)
     telephony = telephony_client if telephony_client is not None else build_telephony_client(settings)
     orchestrator = Orchestrator(settings, sender=sender, hub=hub, llm_client=llm_client)
+    # Demo Mode conversations use their own orchestrator + sender so they can
+    # never send a real SMS, whatever the deployment's Twilio settings are.
+    demo_sender = DemoModeSender()
+    demo_orchestrator = Orchestrator(settings, sender=demo_sender, hub=hub, llm_client=llm_client)
     return AppContext(
         settings=settings,
         engine=engine,
@@ -70,4 +76,6 @@ def build_context(
         sender=sender,
         orchestrator=orchestrator,
         telephony=telephony,
+        demo_sender=demo_sender,
+        demo_orchestrator=demo_orchestrator,
     )

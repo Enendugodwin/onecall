@@ -43,14 +43,35 @@ flowchart LR
 | --- | --- | --- |
 | **Emergency live connection** (opt-in) | *"My father is having difficulty breathing."* | Default demo = **simulated**. When `EMERGENCY_CONNECT_MODE=transfer` or `bridge` is configured with authorised destination numbers + Twilio REST credentials, the call is handed off via Conversation Relay `end` → `/twiml/connect-action`: **transfer** reroutes the caller's live call (`<Dial><Number>…`); **bridge** has ONECALL call the destination on the caller's behalf and join both in a conference bridge. Without a known location it asks one question first; failures play a fallback telling the caller to dial 112. |
 | **Directory call routing** (opt-in) | *"I need to talk to GTBank customer support."* | Looks the caller's words up in the contact directory (seeded `GTBank Customer Support (Demo)`, etc.) and records a `call_routes` row. With `CALL_ROUTING_MODE=transfer\|bridge` + Twilio REST credentials it transfers/bridges to the directory entry; in default **simulated** mode it says routing isn't enabled and reads out the stored number. Same handoff plumbing as emergency. |
-| **SMS information** | *"I want to cook a meal."* → *"Jollof rice."* or *"Text me the ingredients for pancakes."* | Looks up the stored knowledge library (6 demo recipes with ingredients + steps) and sends the recipe by Twilio SMS when SMS is configured. When SMS is simulated or fails it says so honestly and reads the ingredient summary aloud. |
+| **SMS information** | *"I want to cook a meal."* → *"Jollof rice."* or *"Text me the ingredients for pancakes."* / *"How do I cook pasta?"* | Uses stored library entries when one matches (6 seeded demo recipes). When the **LLM agent** is active and nothing matches, the agent generates the SMS itself (title, ingredients + short steps, spoken summary), the backend validates and stores it in the SMS information library (`source="llm_agent"`) for reuse, and sends it labelled `[ONECALL AI-generated info]`. When SMS is simulated or fails it says so honestly and reads the summary aloud. The scripted adapter (no LLM key) only uses stored entries. |
+
+### Demo Mode — try everything without a phone
+
+`/demo` (API: `/api/demo/*`, enabled when `DEMO_MODE=true`, the default) is a first-class demo console
+that drives the **real backend** — same orchestrator, tools, approval gates, dispatch engine,
+provider portal and operations dashboard:
+
+- **Guided scenarios** (one click, server-side): Roadside rescue · Electrician at Yaba · Provider
+  declines → fallback · Location correction · Emergency (simulated) · One call, two needs · Talk to
+  GTBank customer support · Recipe by SMS. Each returns the full caller/ONECALL/provider transcript
+  and what the database now holds.
+- **Interactive call simulator**: start a synthetic call, type as the caller (with quick-reply
+  chips), watch the live backend state (booking, pending offer, incident, notifications), and act as
+  the provider — *Provider accepts* / *Provider declines* go through the real
+  `accept_offer`/`decline_offer` engine and show up in `/provider` and `/ops`.
+- **Safety**: demo calls use fictional `+1 555 01xx` numbers and `direction="demo"`; demo sessions
+  get their own orchestrator + sender so they **never send a real SMS**; any live emergency/routing
+  handoff requested by the agent is **suppressed** (no real dialling) and noted in the transcript.
+  Set `DEMO_MODE=false` to remove the endpoints (they then return 404).
 
 **Safety defaults:** live emergency/routing connections only activate with explicit operator configuration (live mode + valid E.164 destinations + Twilio REST credentials + `TWILIO_PHONE_NUMBER`). Nothing dials out in the default configuration. Responder TwiML and status callbacks are protected by per-entity HMAC tokens; the seeded demo directory/recipe content is fictional and labelled.
 
 ### Three connected interfaces (all backed by real API data)
 
+- **`/demo` — Demo Mode console** — guided scenarios + interactive in-browser call simulator with
+  live backend state panel (no phone/Twilio required; synthetic calls; never sends real SMS or dials).
 - **`/` — Caller landing & tracking** — value proposition, illustrative call flow, live service
-  catalogue, trust rules, booking lookup. **`/track/[id]`** shows live status, provider, ETA, quote,
+  catalogue, trust rules, booking lookup, demo console link. **`/track/[id]`** shows live status, provider, ETA, quote,
   event timeline and self-service cancellation.
 - **`/provider` — Provider portal** — login, profile/services, availability switch, incoming offers
   with live countdown, accept (with ETA) or decline, active jobs with next-step status buttons, job
@@ -75,11 +96,12 @@ flowchart LR
 
 | Check | Result |
 | --- | --- |
-| Backend test suite (`pytest -q`) | **144 passed**, 0 failed (92 s, 2026-12-23) — Python 3.12.10, SQLite |
+| Backend test suite (`pytest -q`) | **162 passed**, 0 failed (104 s, 2026-12-23) — Python 3.12.10, SQLite |
 | Frontend production build (`npm run build`) | **Compiled successfully**; TypeScript check passed (Next.js 16.5.3) |
 | Alembic migration on a fresh database + seed | Applied, 19 demo providers / 21 demo users created |
 | Live browser walkthrough (Chromium against running uvicorn + Next.js) | Landing, `/ops` (overview, dispatch detail, emergencies), `/provider` (login → offer → **Accept job** → active job), `/track/[id]` — all rendering real backend data |
 | Live WebSocket run against running uvicorn | Roadside, electrician (+ accept + ETA), emergency, towing decline → fallback → accept → complete, sweeper timeout fallback — all worked |
+| Demo Mode (`/demo`) | Guided "Roadside rescue" scenario run and rendered in Chromium (transcript + live backend state); 13 dedicated tests cover scenarios, interactive provider actions, validation errors and safety suppression |
 | **Not yet verified here** | A real Twilio PSTN call (no Twilio credentials/number in this environment), hosted-LLM live calls (tested with a fake client; no API key here), PostgreSQL/PostGIS SQL path (no Docker/Postgres available; SQLite tested), Docker Compose build/run, real SMS delivery |
 
 Details and exact gaps: [`docs/testing.md`](docs/testing.md) · [`docs/dev-log.md`](docs/dev-log.md).
@@ -143,7 +165,7 @@ watch it fall back to Ajah Express Mechanics automatically), and watch `/ops` up
 ### Run the tests
 
 ```bash
-cd backend && python -m pytest -q          # 144 passed
+cd backend && python -m pytest -q          # 162 passed
 cd frontend && npm run typecheck && npm run build
 ```
 
@@ -246,7 +268,7 @@ WebSocket protocol, design decisions, how to add new service categories.
 │   │   ├── main.py · config.py · context.py · models.py · enums.py · security.py · twilio_rest.py
 │   │   ├── events.py · sweeper.py · seed.py · database.py · timeutil.py
 │   ├── alembic/            migrations: initial schema + live connections / routing / knowledge
-│   ├── tests/              144 pytest tests (incl. live transfer & bridge handoff tests + E2E)
+│   ├── tests/              162 pytest tests (incl. live transfer & bridge handoff tests + E2E)
 │   ├── Dockerfile · requirements.txt · requirements-dev.txt · pytest.ini · alembic.ini
 ├── frontend/
 │   ├── src/app/            / (landing), /track/[id], /provider, /ops, globals.css
@@ -270,6 +292,7 @@ WebSocket protocol, design decisions, how to add new service categories.
 | Provider portal (`provider` role) | `GET /api/provider/profile`, `PATCH /api/provider/availability`, `GET /api/provider/offers`, `POST /api/provider/offers/{id}/accept`, `POST /api/provider/offers/{id}/decline`, `GET /api/provider/jobs`, `POST /api/provider/jobs/{id}/status` |
 | Operations (`operations`/`admin`) | `GET /api/ops/overview`, `/bookings`, `/bookings/{id}`, `POST /bookings/{id}/cancel`, `/incidents`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/close`, `/providers`, `POST /providers/{id}/verification`, `/calls`, `/events`, `/audit`, `GET /directory`, `PATCH /directory/{id}`, `GET /routes`, `GET /knowledge` |
 | Caller (public, capability URL) | `GET /api/caller/catalog`, `GET /api/caller/bookings/{booking_id}`, `POST /api/caller/bookings/{booking_id}/cancel` |
+| Demo Mode (`DEMO_MODE=true`) | `GET /api/demo/scenarios`, `POST /api/demo/scenarios/{id}/run`, `POST /api/demo/sessions`, `POST /api/demo/sessions/{id}/messages`, `POST /api/demo/sessions/{id}/provider-action`, `POST /api/demo/sessions/{id}/end` |
 | Health | `GET /api/health`, `GET /healthz`, interactive docs at `/api/docs` |
 
 ## Configuration
@@ -290,6 +313,7 @@ The essentials:
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_TOOL_ITERATIONS` | Tool-loop limits; timeout falls back to scripted adapter | `8`, `6` |
 | `OFFER_TIMEOUT_SECONDS`, `SWEEPER_INTERVAL_SECONDS` | Provider acceptance window and fallback sweeper cadence | `45`, `2` |
 | `DEMO_PASSWORD`, `SEED_DEMO_DATA` | Password for seeded demo accounts; set `SEED_DEMO_DATA=false` to skip demo data | `OneCall-Demo-2027!`, `true` |
+| `DEMO_MODE` | Exposes `/api/demo/*` and the `/demo` page (guided scenarios + in-browser call simulator). Demo sessions never send real SMS and never place calls. Set `false` to remove the endpoints | `true` |
 | `TWILIO_API_KEY`, `TWILIO_API_SECRET` | Twilio REST via API Key (preferred; needs `TWILIO_ACCOUNT_SID` + `TWILIO_PHONE_NUMBER`). `TWILIO_AUTH_TOKEN` remains required for `X-Twilio-Signature` validation | empty |
 | `EMERGENCY_CONNECT_MODE`, `EMERGENCY_DESTINATION_NUMBERS`, `EMERGENCY_DESTINATION_LABEL` | Live emergency connection: `simulated` (default) \| `transfer` (reroute caller) \| `bridge` (call destination on caller's behalf and join). Comma-separated E.164 destinations, tried in order; live only with Twilio REST credentials + phone number. Only use destinations you are authorised to call | `simulated`, empty, `emergency services` |
 | `CALL_ROUTING_MODE` | Directory call routing to business/support lines: `simulated` (default; reads the number) \| `transfer` \| `bridge` | `simulated` |
@@ -299,7 +323,7 @@ The essentials:
 ## Testing
 
 ```bash
-cd backend && python -m pytest -q     # 144 tests: rules, providers, state machine, dispatch/fallback,
+cd backend && python -m pytest -q     # 162 tests: rules, providers, state machine, dispatch/fallback,
                                       # scripted dialogue, emergencies, LLM tool loop + misbehaving-LLM
                                       # guard, live emergency transfer/bridge, directory routing transfer/
                                       # bridge, SMS knowledge, signatures, RBAC/IDOR, notifications, Relay WS,
@@ -333,7 +357,7 @@ storyboard, and the submission checklist with honest status. A Devpost descripti
 ### Submission status at a glance
 
 - ✅ Working application (voice protocol, 23 tools, dispatch engine, provider portal, operations
-  dashboard including live connections/routing/knowledge, caller tracking, 144 automated tests,
+  dashboard including live connections/routing/knowledge, caller tracking, 162 automated tests,
   Docker/Compose/Nginx, docs, MIT license)
 - ☐ **Needs accounts/infrastructure (not done here):** create + push the public GitHub repo, connect a
   real Twilio number and test live calls, deploy the Compose stack to a public VPS with TLS, record
@@ -352,6 +376,12 @@ storyboard, and the submission checklist with honest status. A Devpost descripti
   still requires authorised agency/telecom agreements.
 - The scripted adapter supports one active service request plus queued informational intents; the
   hosted-LLM path is more flexible.
+- In scripted mode (no LLM key) the SMS information library is lookup-only: unknown dishes return
+  the list of stored recipes. Generating new SMS content on demand requires the hosted LLM agent
+  (`OPENAI_API_KEY`).
+- Demo Mode endpoints (`/api/demo/*`, `/demo`) are public while `DEMO_MODE=true`; they can only
+  create synthetic calls/bookings and never send real SMS or dial out, but set `DEMO_MODE=false` for
+  a production launch.
 - Single uvicorn worker with an in-process live-event hub and in-memory rate limiter (suitable for a
   small VPS; scale-out notes in `docs/architecture.md`).
 - PostgreSQL/PostGIS SQL path, live Twilio audio, hosted-LLM behaviour and the Docker images still
