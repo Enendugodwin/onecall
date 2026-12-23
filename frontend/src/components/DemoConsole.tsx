@@ -10,6 +10,7 @@ import { AlertIcon, ArrowRightIcon, PhoneIcon, RefreshIcon } from "@/components/
 import { ApiError, api } from "@/lib/api";
 import { formatDateTime, titleCase } from "@/lib/format";
 import type {
+  DemoInboundSms,
   DemoProviderActionResponse,
   DemoScenario,
   DemoScenarioRunResponse,
@@ -25,11 +26,15 @@ const QUICK_LINES = [
   "Yes, I'm safe.",
   "Yes, please.",
   "Did they accept?",
+  "I need to renew my passport.",
+  "Text me the checklist.",
+  "Please text me the directions.",
+  "I've texted you the address.",
   "I want to cook a meal.",
   "I need to talk to GTBank customer support.",
 ];
 
-type BubbleRole = "caller" | "oncall" | "provider" | "system";
+type BubbleRole = "caller" | "caller_sms" | "oncall" | "provider" | "system";
 
 function fromTranscript(item: DemoTranscriptItem): Bubble {
   const role: BubbleRole =
@@ -54,6 +59,7 @@ export function DemoConsole() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  const [composerMode, setComposerMode] = useState<"say" | "text">("say");
   const [activeTitle, setActiveTitle] = useState<string | null>(null);
 
   const loadCatalogue = useCallback(async () => {
@@ -149,6 +155,38 @@ export function DemoConsole() {
     [input, sessionId, ended, busy],
   );
 
+  const sendCallerText = useCallback(
+    async (raw?: string) => {
+      const text = (raw ?? input).trim();
+      if (!text || !sessionId || ended || busy) return;
+      setBusy("text");
+      setError(null);
+      setBubbles((prev) => [...prev, { role: "caller_sms", text }]);
+      setInput("");
+      try {
+        const result = await api<DemoInboundSms>(`/api/demo/sessions/${sessionId}/text`, {
+          method: "POST",
+          body: { text },
+        });
+        setBubbles((prev) => [
+          ...prev,
+          {
+            role: "system",
+            text: result.linked_to_call
+              ? "SMS received by ONECALL (simulated in Demo Mode) and linked to this call. Tell the assistant you've sent it."
+              : "SMS stored (simulated in Demo Mode), but no active call was found to link it to.",
+          },
+        ]);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Could not send that text.";
+        setBubbles((prev) => [...prev, { role: "system", text: message }]);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [input, sessionId, ended, busy],
+  );
+
   const providerAction = useCallback(
     async (action: "accept" | "decline") => {
       if (!sessionId || busy) return;
@@ -200,7 +238,11 @@ export function DemoConsole() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void sendMessage();
+    if (composerMode === "text") {
+      void sendCallerText();
+    } else {
+      void sendMessage();
+    }
   }
 
   const canType = Boolean(sessionId) && !ended && busy === null;
@@ -398,7 +440,36 @@ export function DemoConsole() {
               ) : null}
 
               <form onSubmit={handleSubmit} className="border-t border-white/10 px-5 py-3.5">
-                {canType && bubbles.length > 0 ? (
+                {sessionId && !ended ? (
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex gap-1" role="group" aria-label="Message type">
+                      <button
+                        type="button"
+                        className={composerMode === "say" ? "btn-primary btn-sm" : "btn-ghost btn-sm"}
+                        aria-pressed={composerMode === "say"}
+                        disabled={busy !== null}
+                        onClick={() => setComposerMode("say")}
+                      >
+                        Talk on call
+                      </button>
+                      <button
+                        type="button"
+                        className={composerMode === "text" ? "btn-primary btn-sm" : "btn-ghost btn-sm"}
+                        aria-pressed={composerMode === "text"}
+                        disabled={busy !== null}
+                        onClick={() => setComposerMode("text")}
+                      >
+                        Text ONECALL
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-mist-500">
+                      {composerMode === "text"
+                        ? "Simulates an SMS to ONECALL during the call (no real SMS)."
+                        : "Speak as the caller on the call."}
+                    </span>
+                  </div>
+                ) : null}
+                {composerMode === "say" && canType && bubbles.length > 0 ? (
                   <div className="mb-2.5 flex flex-wrap gap-1.5">
                     {QUICK_LINES.map((line) => (
                       <button
@@ -415,22 +486,24 @@ export function DemoConsole() {
                 ) : null}
                 <div className="flex gap-2">
                   <label className="sr-only" htmlFor="demo-message">
-                    Speak as the caller
+                    {composerMode === "text" ? "Text ONECALL" : "Speak as the caller"}
                   </label>
                   <input
                     id="demo-message"
-                    className="field"
+                    className={composerMode === "text" ? "field font-mono text-[13px]" : "field"}
                     placeholder={
                       !sessionId
                         ? "Start a demo call first, or run a scenario…"
                         : ended
                           ? "This call has ended — start a new call or run a scenario."
-                          : "Type what you would say on the phone…"
+                          : composerMode === "text"
+                            ? "Type an SMS to ONECALL mid-call (e.g. a full address)…"
+                            : "Type what you would say on the phone…"
                     }
                     value={input}
                     onChange={(event) => setInput(event.target.value)}
                     disabled={!sessionId || ended || busy !== null}
-                    maxLength={1000}
+                    maxLength={composerMode === "text" ? 1600 : 1000}
                     autoComplete="off"
                   />
                   <button
@@ -438,7 +511,7 @@ export function DemoConsole() {
                     className="btn-primary shrink-0"
                     disabled={!sessionId || ended || busy !== null || !input.trim()}
                   >
-                    Send
+                    {busy === "text" ? "Texting…" : busy === "send" ? "Sending…" : composerMode === "text" ? "Text" : "Send"}
                   </button>
                 </div>
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -551,6 +624,27 @@ export function DemoConsole() {
                       </div>
                     ) : null}
 
+                    {summary.inbound_sms?.length ? (
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-mist-500">
+                          Texts sent during the call
+                        </p>
+                        {summary.inbound_sms.slice(0, 2).map((sms) => (
+                          <div key={sms.id} className="rounded-xl border border-white/10 bg-ink-850/60 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="chip">SMS from caller · simulated</span>
+                              {sms.linked_to_call ? (
+                                <span className="chip border-signal-400/30 text-signal-200">linked to call</span>
+                              ) : null}
+                            </div>
+                            <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-mist-400">
+                              {sms.body}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
                     <div className="space-y-2">
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-mist-500">
                         Notifications
@@ -580,6 +674,7 @@ export function DemoConsole() {
                     !summary.incident &&
                     !summary.route &&
                     summary.notifications.length === 0 &&
+                    (summary.inbound_sms?.length ?? 0) === 0 &&
                     !summary.suppressed_handoff ? (
                       <p className="text-xs text-mist-500">
                         Nothing booked yet — keep talking to the agent.
@@ -594,6 +689,8 @@ export function DemoConsole() {
                 <ul className="space-y-1.5 text-xs leading-relaxed text-mist-500">
                   <li>· Every reply comes from the same orchestrator, tools and database as live Twilio calls.</li>
                   <li>· Provider accept/decline uses the real booking engine and appears in the provider portal and operations dashboard.</li>
+                  <li>· Caller texts are stored as inbound SMS linked to the call (simulated — no real SMS is sent or received).</li>
+                  <li>· Government guides come from curated stored content and always point to the official portal; no fees or timelines are invented.</li>
                   <li>· Calls are synthetic (+1 555 01xx fictional numbers), SMS are recorded as simulated, and live handoffs are suppressed.</li>
                 </ul>
               </section>
@@ -620,13 +717,14 @@ function DemoBubble({ bubble }: { bubble: Bubble }) {
       </div>
     );
   }
-  const isCaller = bubble.role === "caller";
+  const isCaller = bubble.role === "caller" || bubble.role === "caller_sms";
+  const isText = bubble.role === "caller_sms";
   return (
     <div className={`flex ${isCaller ? "justify-end" : "justify-start"}`}>
       <div
         className={`max-w-[88%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
           isCaller
-            ? "rounded-br-md border border-white/10 bg-ink-800 text-mist-100"
+            ? `rounded-br-md border bg-ink-800 text-mist-100 ${isText ? "border-dashed border-signal-400/35" : "border-white/10"}`
             : "rounded-bl-md border border-signal-400/25 bg-signal-400/[0.08] text-mist-100"
         }`}
       >
@@ -635,7 +733,7 @@ function DemoBubble({ bubble }: { bubble: Bubble }) {
             isCaller ? "text-mist-500" : "text-signal-300"
           }`}
         >
-          {isCaller ? "Caller" : "ONECALL"}
+          {isText ? "Caller · text message" : isCaller ? "Caller" : "ONECALL"}
         </span>
         {bubble.text}
       </div>

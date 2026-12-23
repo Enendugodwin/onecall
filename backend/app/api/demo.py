@@ -18,6 +18,10 @@ class DemoMessageRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 
 
+class DemoTextRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1600)
+
+
 class DemoProviderActionRequest(BaseModel):
     action: str = Field(pattern="^(accept|decline)$")
     eta_minutes: int | None = Field(default=None, ge=5, le=240)
@@ -43,6 +47,12 @@ def create_session(request: Request) -> dict:
 @router.post("/sessions/{session_id}/messages")
 def send_message(session_id: str, payload: DemoMessageRequest, request: Request) -> dict:
     return demo.demo_say(get_ctx(request), session_id, payload.text)
+
+
+@router.post("/sessions/{session_id}/text")
+def send_caller_text(session_id: str, payload: DemoTextRequest, request: Request) -> dict:
+    """Simulate the caller texting the ONECALL number mid-call (synthetic, no real SMS)."""
+    return demo.demo_caller_text(get_ctx(request), session_id, payload.text)
 
 
 @router.post("/sessions/{session_id}/provider-action")

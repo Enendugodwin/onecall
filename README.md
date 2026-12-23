@@ -44,6 +44,10 @@ flowchart LR
 | **Emergency live connection** (opt-in) | *"My father is having difficulty breathing."* | Default demo = **simulated**. When `EMERGENCY_CONNECT_MODE=transfer` or `bridge` is configured with authorised destination numbers + Twilio REST credentials, the call is handed off via Conversation Relay `end` → `/twiml/connect-action`: **transfer** reroutes the caller's live call (`<Dial><Number>…`); **bridge** has ONECALL call the destination on the caller's behalf and join both in a conference bridge. Without a known location it asks one question first; failures play a fallback telling the caller to dial 112. |
 | **Directory call routing** (opt-in) | *"I need to talk to GTBank customer support."* | Looks the caller's words up in the contact directory (seeded `GTBank Customer Support (Demo)`, etc.) and records a `call_routes` row. With `CALL_ROUTING_MODE=transfer\|bridge` + Twilio REST credentials it transfers/bridges to the directory entry; in default **simulated** mode it says routing isn't enabled and reads out the stored number. Same handoff plumbing as emergency. |
 | **SMS information** | *"I want to cook a meal."* → *"Jollof rice."* or *"Text me the ingredients for pancakes."* / *"How do I cook pasta?"* | Uses stored library entries when one matches (6 seeded demo recipes). When the **LLM agent** is active and nothing matches, the agent generates the SMS itself (title, ingredients + short steps, spoken summary), the backend validates and stores it in the SMS information library (`source="llm_agent"`) for reuse, and sends it labelled `[ONECALL AI-generated info]`. When SMS is simulated or fails it says so honestly and reads the summary aloud. The scripted adapter (no LLM key) only uses stored entries. |
+| **Government service guides** (driver's licence, passport, NIN, TIN, CAC) | *"I need a drivers license."* / *"I need to renew my passport."* / *"Register my business name."* | Always-on personal-assistant answers from a curated library of 7 Nigerian government service guides (`government_services`: FRSC new/renewal, NIS new/renewal, NIMC NIN, FIRS TIN, CAC business name). ONECALL gives the plain-language summary, agency and first document, then — on *"text me the checklist"* — texts the documents, first steps and official portal URL labelled `[ONECALL guide]`, or just the official link with `send_official_link_sms`. Fees/amounts are never invented (the guide tells the caller to confirm on the official portal); no payment details are requested. Curated guides, not an official government feed. |
+| **Directions & tracking links by SMS** | *"Please text me the directions."* / *"Text me the tracking link."* | Once a provider has accepted, `send_directions_sms` texts a Google Maps directions link (from the service location to the provider), a map pin and the provider's address; `send_tracking_link_sms` texts the booking's tracking link. Before a provider is assigned/accepted the agent says so honestly and sends nothing. Delivery status (`sent` / `simulated` / `failed`) is reported truthfully; if not sent the agent reads the address/link aloud. |
+| **Text details during a call** | Caller texts *"24 Herbert Macaulay Way, Yaba, Lagos"* to the ONECALL number mid-call, then says *"I've texted you the address."* | `POST /twilio/sms` (Twilio Messaging webhook, signature validated when `TWILIO_AUTH_TOKEN` is set) stores the SMS in `sms_messages`, links it to the caller's active non-demo call/conversation, appends a `caller_sms` event the LLM sees as *"[SMS the caller just sent to ONECALL] …"*, and replies with a confirmation TwiML. The `get_caller_messages` tool lets the agent pull recent texts on demand (e.g. to capture a location from a long address). SMS content is treated as untrusted data. |
+| **Personal-assistant memory** | *"Use my last location."* on a later call; *"Any update on my booking?"* from any call | The caller's last service location is saved on `callers` (`saved_location_text/lat/lon`) and reused when they say "same place" / "last location". Booking updates fall back to the caller's most recent booking even from a new call. |
 
 ### Demo Mode — try everything without a phone
 
@@ -53,12 +57,15 @@ provider portal and operations dashboard:
 
 - **Guided scenarios** (one click, server-side): Roadside rescue · Electrician at Yaba · Provider
   declines → fallback · Location correction · Emergency (simulated) · One call, two needs · Talk to
-  GTBank customer support · Recipe by SMS. Each returns the full caller/ONECALL/provider transcript
+  GTBank customer support · Recipe by SMS · Renew my passport · Driver's licence guide · Directions
+  by SMS · Text a long address mid-call. Each returns the full caller/ONECALL/provider transcript
   and what the database now holds.
 - **Interactive call simulator**: start a synthetic call, type as the caller (with quick-reply
-  chips), watch the live backend state (booking, pending offer, incident, notifications), and act as
-  the provider — *Provider accepts* / *Provider declines* go through the real
-  `accept_offer`/`decline_offer` engine and show up in `/provider` and `/ops`.
+  chips) or switch to **Text ONECALL** to simulate an SMS arriving mid-call (stored, linked to the
+  call and shown in the live state panel), watch the live backend state (booking, pending offer,
+  incident, notifications, inbound texts), and act as the provider — *Provider accepts* / *Provider
+  declines* go through the real `accept_offer`/`decline_offer` engine and show up in `/provider`
+  and `/ops`. Demo Mode texts are simulated and never sent to Twilio.
 - **Safety**: demo calls use fictional `+1 555 01xx` numbers and `direction="demo"`; demo sessions
   get their own orchestrator + sender so they **never send a real SMS**; any live emergency/routing
   handoff requested by the agent is **suppressed** (no real dialling) and noted in the transcript.
@@ -92,16 +99,16 @@ provider portal and operations dashboard:
    portal wrote that database event. A deterministic reply guard (and the emergency workflow running
    before the LLM) protects against hallucination and prompt drift.
 
-## Verification status (2026-12-22)
+## Verification status (2026-12-23)
 
 | Check | Result |
 | --- | --- |
-| Backend test suite (`pytest -q`) | **162 passed**, 0 failed (104 s, 2026-12-23) — Python 3.12.10, SQLite |
-| Frontend production build (`npm run build`) | **Compiled successfully**; TypeScript check passed (Next.js 16.5.3) |
-| Alembic migration on a fresh database + seed | Applied, 19 demo providers / 21 demo users created |
-| Live browser walkthrough (Chromium against running uvicorn + Next.js) | Landing, `/ops` (overview, dispatch detail, emergencies), `/provider` (login → offer → **Accept job** → active job), `/track/[id]` — all rendering real backend data |
+| Backend test suite (`pytest -q`) | **184 passed**, 0 failed (126 s, 2026-12-23) — Python 3.12.10, SQLite |
+| Frontend production build (`npm run build`) | **Compiled successfully**; TypeScript check passed (Next.js 16.5.3), 7 routes incl. `/demo` |
+| Alembic migration on a fresh database + seed | Applied to head `a7c4d2e9f1b3`, 19 demo providers / 21 demo users / 7 government guides created |
+| Live browser walkthrough (Chromium against running uvicorn + Next.js) | Landing, `/ops` (overview, dispatch detail, emergencies), `/provider` (login → offer → **Accept job** → active job), `/track/[id]`, `/demo` — all rendering real backend data |
 | Live WebSocket run against running uvicorn | Roadside, electrician (+ accept + ETA), emergency, towing decline → fallback → accept → complete, sweeper timeout fallback — all worked |
-| Demo Mode (`/demo`) | Guided "Roadside rescue" scenario run and rendered in Chromium (transcript + live backend state); 13 dedicated tests cover scenarios, interactive provider actions, validation errors and safety suppression |
+| Demo Mode (`/demo`) | Guided scenarios incl. "Roadside rescue" and "Text a long address mid-call" run and rendered in Chromium; interactive simulator "Text ONECALL" mode verified (text linked to call, assistant used the address, live backend state showed it); 18 dedicated tests |
 | **Not yet verified here** | A real Twilio PSTN call (no Twilio credentials/number in this environment), hosted-LLM live calls (tested with a fake client; no API key here), PostgreSQL/PostGIS SQL path (no Docker/Postgres available; SQLite tested), Docker Compose build/run, real SMS delivery |
 
 Details and exact gaps: [`docs/testing.md`](docs/testing.md) · [`docs/dev-log.md`](docs/dev-log.md).
@@ -165,7 +172,7 @@ watch it fall back to Ajah Express Mechanics automatically), and watch `/ops` up
 ### Run the tests
 
 ```bash
-cd backend && python -m pytest -q          # 162 passed
+cd backend && python -m pytest -q          # 184 tests
 cd frontend && npm run typecheck && npm run build
 ```
 
@@ -225,10 +232,11 @@ Caller ──phone──► Twilio Conversation Relay ──WSS /ws/relay──�
                  │ 2. hosted LLM tool-calling  ⇄  scripted adapter   │
                  │ 3. reply truth & safety guard                     │
                  └───────────────────────┬────────────────────────────┘
-                                         │ 23 typed tools (Pydantic validated)
+                                         │ 30 typed tools (Pydantic validated)
              providers.py (PostGIS / haversine) · dispatch.py (state machine, offers,
              fallback, events) · emergency.py + emergency_connect.py (live transfer/bridge,
              incidents) · call_routing.py (directory) · knowledge.py (SMS info) ·
+             government.py (curated guides) · inbound_sms.py (caller texts mid-call) ·
              notifications.py · audit.py
                                          │
        PostgreSQL + PostGIS  ·  Twilio SMS  ·  EventHub ──WS /ws/events──► Next.js (/ops, /provider, /track)
@@ -236,10 +244,11 @@ Caller ──phone──► Twilio Conversation Relay ──WSS /ws/relay──�
 
 - **Backend:** Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, `openai` SDK (any
   OpenAI-compatible endpoint), `twilio`.
-- **Database:** PostgreSQL 16 + PostGIS in production; SQLite for dev/tests. 16 tables including
+- **Database:** PostgreSQL 16 + PostGIS in production; SQLite for dev/tests. 20 tables including
   `providers`, `provider_services`, `service_requests`, `quotes`, `bookings`, `provider_offers`,
   `dispatch_events` (immutable), `emergency_incidents`, `notifications`, `calls`, `conversations`,
-  `conversation_events`, `audit_events`.
+  `conversation_events`, `callers` (saved-location memory), `directory_contacts`, `call_routes`,
+  `government_services`, `sms_messages`, `knowledge_sources`, `audit_events`.
 - **Frontend:** Next.js 16 (App Router, standalone), React 19, TypeScript, Tailwind CSS 4 —
   dark-navy/teal design tokens, responsive, accessible labels/switches/tabs, reduced-motion support.
 - **Booking lifecycle:** `DRAFT → PENDING_CALLER_APPROVAL → APPROVED → OFFERED_TO_PROVIDER →
@@ -260,19 +269,19 @@ WebSocket protocol, design decisions, how to add new service categories.
 .
 ├── backend/
 │   ├── app/
-│   │   ├── agent/          rules, tools (23), llm_agent, scripted adapter, orchestrator + guard
-│   │   ├── api/            auth, provider, ops, caller, voice, relay (Conversation Relay WS), health
+│   │   ├── agent/          rules, tools (30), llm_agent, scripted adapter, orchestrator + guard
+│   │   ├── api/            auth, provider, ops, caller, voice, relay (Conversation Relay WS), sms, government, health
 │   │   ├── services/       providers, dispatch, emergency, emergency_connect, call_routing,
-│   │   │                   knowledge, location, notifications, audit
+│   │   │                   knowledge, government, inbound_sms, location, notifications, audit
 │   │   ├── voice/          TwiML builders, signature validation, handoff_flow, telephony client
 │   │   ├── main.py · config.py · context.py · models.py · enums.py · security.py · twilio_rest.py
 │   │   ├── events.py · sweeper.py · seed.py · database.py · timeutil.py
-│   ├── alembic/            migrations: initial schema + live connections / routing / knowledge
-│   ├── tests/              162 pytest tests (incl. live transfer & bridge handoff tests + E2E)
+│   ├── alembic/            migrations: initial schema + live connections/routing/knowledge + government/inbound SMS/caller memory
+│   ├── tests/              184 pytest tests (incl. live transfer & bridge handoff tests + E2E + personal assistant)
 │   ├── Dockerfile · requirements.txt · requirements-dev.txt · pytest.ini · alembic.ini
 ├── frontend/
-│   ├── src/app/            / (landing), /track/[id], /provider, /ops, globals.css
-│   ├── src/components/     CallerTracking, ProviderPortal, OpsDashboard, shared UI, icons
+│   ├── src/app/            / (landing), /demo (Demo Mode), /track/[id], /provider, /ops, globals.css
+│   ├── src/components/     CallerTracking, DemoConsole, ProviderPortal, OpsDashboard, shared UI, icons
 │   ├── src/lib/            types, API client, formatting, polling/live-WS/session hooks
 │   ├── Dockerfile · package.json · tsconfig.json · next.config.ts · postcss.config.mjs
 ├── infrastructure/
@@ -286,13 +295,14 @@ WebSocket protocol, design decisions, how to add new service categories.
 
 | Area | Endpoints |
 | --- | --- |
-| Voice (Twilio) | `POST /twiml`, `POST /twiml/connect-action` (handoff), `POST /twiml/dial-action` (signed), `GET/POST /twiml/responder` (token), `POST /voice/connect-status` (token), `POST /voice/status`, `WS /ws/relay` |
+| Voice (Twilio) | `POST /twiml`, `POST /twiml/connect-action` (handoff), `POST /twiml/dial-action` (signed), `GET/POST /twiml/responder` (token), `POST /voice/connect-status` (token), `POST /voice/status`, `POST /twilio/sms` (inbound SMS, signed), `WS /ws/relay` |
 | Live events | `WS /ws/events?token=<JWT>` (ops/admin all events; providers only their own) |
 | Auth | `POST /api/auth/login`, `GET /api/auth/me` |
 | Provider portal (`provider` role) | `GET /api/provider/profile`, `PATCH /api/provider/availability`, `GET /api/provider/offers`, `POST /api/provider/offers/{id}/accept`, `POST /api/provider/offers/{id}/decline`, `GET /api/provider/jobs`, `POST /api/provider/jobs/{id}/status` |
-| Operations (`operations`/`admin`) | `GET /api/ops/overview`, `/bookings`, `/bookings/{id}`, `POST /bookings/{id}/cancel`, `/incidents`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/close`, `/providers`, `POST /providers/{id}/verification`, `/calls`, `/events`, `/audit`, `GET /directory`, `PATCH /directory/{id}`, `GET /routes`, `GET /knowledge` |
+| Operations (`operations`/`admin`) | `GET /api/ops/overview`, `/bookings`, `/bookings/{id}`, `POST /bookings/{id}/cancel`, `/incidents`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/close`, `/providers`, `POST /providers/{id}/verification`, `/calls`, `/events`, `/audit`, `GET /directory`, `PATCH /directory/{id}`, `GET /routes`, `GET /knowledge`, `GET /government`, `GET /sms` |
 | Caller (public, capability URL) | `GET /api/caller/catalog`, `GET /api/caller/bookings/{booking_id}`, `POST /api/caller/bookings/{booking_id}/cancel` |
-| Demo Mode (`DEMO_MODE=true`) | `GET /api/demo/scenarios`, `POST /api/demo/scenarios/{id}/run`, `POST /api/demo/sessions`, `POST /api/demo/sessions/{id}/messages`, `POST /api/demo/sessions/{id}/provider-action`, `POST /api/demo/sessions/{id}/end` |
+| Government guides (public) | `GET /api/government/services`, `GET /api/government/services/{id}` |
+| Demo Mode (`DEMO_MODE=true`) | `GET /api/demo/scenarios`, `POST /api/demo/scenarios/{id}/run`, `POST /api/demo/sessions`, `POST /api/demo/sessions/{id}/messages`, `POST /api/demo/sessions/{id}/text`, `POST /api/demo/sessions/{id}/provider-action`, `POST /api/demo/sessions/{id}/end` |
 | Health | `GET /api/health`, `GET /healthz`, interactive docs at `/api/docs` |
 
 ## Configuration
@@ -323,11 +333,12 @@ The essentials:
 ## Testing
 
 ```bash
-cd backend && python -m pytest -q     # 162 tests: rules, providers, state machine, dispatch/fallback,
+cd backend && python -m pytest -q     # 184 tests: rules, providers, state machine, dispatch/fallback,
                                       # scripted dialogue, emergencies, LLM tool loop + misbehaving-LLM
                                       # guard, live emergency transfer/bridge, directory routing transfer/
-                                      # bridge, SMS knowledge, signatures, RBAC/IDOR, notifications, Relay WS,
-                                      # REST, E2E
+                                      # bridge, SMS knowledge, government guides, SMS links, inbound SMS,
+                                      # personal-assistant memory, signatures, RBAC/IDOR, notifications,
+                                      # Relay WS, REST, E2E
 ```
 
 Full inventory, mapping to the hackathon testing strategy, and what is not covered offline:
@@ -349,16 +360,18 @@ Threat model, controls and the production hardening checklist: [`docs/security.m
 
 ## Demo script & submission
 
-[`docs/demo-script.md`](docs/demo-script.md) contains the four reproducible demonstrations (roadside
-rescue, home services, simulated emergency, provider failure/fallback), the three-minute video
-storyboard, and the submission checklist with honest status. A Devpost description draft is in
-[`docs/devpost-submission.md`](docs/devpost-submission.md).
+[`docs/demo-script.md`](docs/demo-script.md) contains the reproducible demonstrations — live call
+roadside rescue, home services, simulated emergency, provider failure/fallback, Demo Mode in the
+browser, government guides, SMS directions/tracking links, and texting a long address mid-call —
+plus the three-minute video storyboard and the submission checklist with honest status. A Devpost
+description draft is in [`docs/devpost-submission.md`](docs/devpost-submission.md).
 
 ### Submission status at a glance
 
-- ✅ Working application (voice protocol, 23 tools, dispatch engine, provider portal, operations
-  dashboard including live connections/routing/knowledge, caller tracking, 162 automated tests,
-  Docker/Compose/Nginx, docs, MIT license)
+- ✅ Working application (voice protocol, 30 tools, dispatch engine, provider portal, operations
+  dashboard including live connections/routing/knowledge, caller tracking, government guides,
+  SMS directions/tracking links, texts during a call, personal-assistant memory, Demo Mode,
+  184 automated tests, Docker/Compose/Nginx, docs, MIT license)
 - ☐ **Needs accounts/infrastructure (not done here):** create + push the public GitHub repo, connect a
   real Twilio number and test live calls, deploy the Compose stack to a public VPS with TLS, record
   and upload the under-3-minute YouTube demo, submit on Devpost, request the promo credit before the
@@ -382,6 +395,11 @@ storyboard, and the submission checklist with honest status. A Devpost descripti
 - Demo Mode endpoints (`/api/demo/*`, `/demo`) are public while `DEMO_MODE=true`; they can only
   create synthetic calls/bookings and never send real SMS or dial out, but set `DEMO_MODE=false` for
   a production launch.
+- Government guides are **curated public-information summaries** (reviewed December 2026), not an
+  official government feed; requirements, fees and timelines can change and every reply/SMS tells
+  the caller to confirm on the official portal. No payment is ever taken and no fee amounts are
+  hard-coded. For real inbound SMS (`POST /twilio/sms`) configure the Messaging webhook on the
+  Twilio number (and `TWILIO_AUTH_TOKEN` for signature validation).
 - Single uvicorn worker with an in-process live-event hub and in-memory rate limiter (suitable for a
   small VPS; scale-out notes in `docs/architecture.md`).
 - PostgreSQL/PostGIS SQL path, live Twilio audio, hosted-LLM behaviour and the Docker images still

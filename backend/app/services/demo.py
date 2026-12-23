@@ -31,10 +31,11 @@ from ..models import (
     EmergencyIncident,
     Notification,
     ProviderOffer,
+    SmsMessage,
 )
 from ..enums import BookingStatus, OfferStatus
 from ..timeutil import isoformat_utc, utcnow
-from . import call_routing, dispatch, emergency
+from . import call_routing, dispatch, emergency, inbound_sms
 from .audit import record_audit
 from .dispatch import DispatchError
 from .notifications import format_money
@@ -162,6 +163,51 @@ SCENARIOS: tuple[Scenario, ...] = (
             ("say", "Jollof rice."),
         ),
     ),
+    Scenario(
+        id="passport_renewal",
+        title="Renew my passport",
+        blurb="Personal assistant: requirements and steps for renewing a Nigerian passport from the curated guide, then the checklist and official link are prepared for SMS.",
+        tag="Personal assistant",
+        steps=(
+            ("say", "I need to renew my passport."),
+            ("say", "Text me the checklist."),
+        ),
+    ),
+    Scenario(
+        id="drivers_licence",
+        title="Driver's licence guide",
+        blurb="Personal assistant: how to apply for a Nigerian driver's licence from the curated guide, with the official FRSC portal prepared for SMS.",
+        tag="Personal assistant",
+        steps=(
+            ("say", "I need a drivers license."),
+            ("say", "Text me the link."),
+        ),
+    ),
+    Scenario(
+        id="provider_directions",
+        title="Directions by SMS",
+        blurb="After the provider accepts, ONECALL prepares Google Maps directions to the provider and reports the truthful SMS delivery status.",
+        tag="SMS links",
+        steps=(
+            ("say", "My car just broke down around Lekki-Epe Expressway."),
+            ("say", "Yes, I'm safe."),
+            ("say", "Yes, please."),
+            ("provider_accept", 20),
+            ("say", "Please text me the directions."),
+        ),
+    ),
+    Scenario(
+        id="sms_address_while_on_call",
+        title="Text a long address mid-call",
+        blurb="The caller texts a full address to the ONECALL number during the call, then says it's sent — the assistant reads it from the call's SMS and finds providers there.",
+        tag="SMS during call",
+        steps=(
+            ("say", "I need a plumber."),
+            ("text", "24 Herbert Macaulay Way, Yaba, Lagos"),
+            ("say", "I've texted you the address."),
+            ("say", "Yes, please."),
+        ),
+    ),
 )
 
 _SCENARIO_MAP: dict[str, Scenario] = {scenario.id: scenario for scenario in SCENARIOS}
@@ -269,6 +315,13 @@ def build_demo_summary(db: Session, conversation: Conversation) -> dict[str, Any
             for row in rows
         ]
 
+    inbound_sms_rows = db.execute(
+        select(SmsMessage)
+        .where(SmsMessage.conversation_id == conversation.id)
+        .order_by(SmsMessage.created_at.desc())
+        .limit(4)
+    ).scalars().all()
+
     return {
         "demo": True,
         "flow": state.get("flow"),
@@ -282,6 +335,7 @@ def build_demo_summary(db: Session, conversation: Conversation) -> dict[str, Any
         "pending_offer": pending_offer,
         "route": call_routing.serialize_route(route) if route is not None else None,
         "notifications": notifications,
+        "inbound_sms": [inbound_sms.serialize_sms(row) for row in inbound_sms_rows],
         "suppressed_handoff": state.get("demo_suppressed_handoff"),
     }
 
@@ -376,6 +430,45 @@ def demo_say(ctx, session_id: str, text: str) -> dict[str, Any]:
         db.flush()
         summary = build_demo_summary(db, conversation)
     return {"reply": reply, "suppressed_handoff": suppressed, "summary": summary}
+
+
+def demo_caller_text(ctx, session_id: str, body: str) -> dict[str, Any]:
+    """Simulate the caller texting the ONECALL number during a demo call.
+
+    Stores an SmsMessage linked to the demo call/conversation and appends a
+    ``caller_sms`` conversation event, exactly like the real ``/twilio/sms``
+    webhook does — except no real SMS is received or sent.
+    """
+    utterance = (body or "").strip()
+    if not utterance:
+        raise DispatchError("empty_message", "Text something as the caller first.", 422)
+    with ctx.session() as db:
+        conversation = _load_demo_conversation(db, session_id)
+        call = db.get(Call, conversation.call_id)
+        caller = db.get(Caller, (conversation.state or {}).get("caller_id"))
+        if call is None or caller is None:
+            raise DispatchError("demo_session_not_found", "Demo session is incomplete.", 404)
+        if call.status != "in_progress":
+            raise DispatchError("demo_call_ended", "This demo call has ended. Start a new call.", 409)
+        result = inbound_sms.record_inbound_sms(
+            db,
+            from_number=caller.phone,
+            to_number=call.to_number,
+            body=utterance[:1600],
+            provider_message_sid=f"SM-demo-{uuid4().hex[:12]}",
+            allow_demo=True,
+        )
+    ctx.emit(
+        {
+            "type": "sms.received",
+            "sms_id": result["id"],
+            "call_id": result.get("call_id"),
+            "conversation_id": result.get("conversation_id"),
+            "linked_to_call": True,
+            "demo": True,
+        }
+    )
+    return {**result, "linked_to_call": True}
 
 
 def demo_provider_action(
@@ -536,6 +629,16 @@ def run_scenario(ctx, scenario_id: str) -> dict[str, Any]:
                         "at": isoformat_utc(utcnow()),
                     }
                 )
+        elif kind == "text":
+            transcript.append({"role": "caller", "text": f"(texts ONECALL) {value}", "at": isoformat_utc(utcnow())})
+            demo_caller_text(ctx, session_id, str(value))
+            transcript.append(
+                {
+                    "role": "system",
+                    "text": "SMS received by ONECALL (simulated in Demo Mode) and linked to this call.",
+                    "at": isoformat_utc(utcnow()),
+                }
+            )
         elif kind == "provider_accept":
             result = demo_provider_action(ctx, session_id, action="accept", eta_minutes=int(value))
             transcript.append(

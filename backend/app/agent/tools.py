@@ -15,12 +15,30 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import Settings
 from ..enums import SERVICE_CATEGORY_MAP
-from ..models import Call, Caller, Conversation, DirectoryContact, Provider, ServiceRequest
-from ..services import call_routing, dispatch, emergency, emergency_connect, knowledge, notifications, providers
+from ..models import (
+    Call,
+    Caller,
+    Conversation,
+    DirectoryContact,
+    Provider,
+    ServiceRequest,
+    SmsMessage,
+)
+from ..services import (
+    call_routing,
+    dispatch,
+    emergency,
+    emergency_connect,
+    government,
+    knowledge,
+    notifications,
+    providers,
+)
 from ..services.audit import record_audit
 from ..services.location import geocode_text
 from ..services.notifications import NotificationSender, format_money
@@ -174,6 +192,34 @@ class RouteCallToContactInput(BaseModel):
     contact_id: str = Field(description="Directory contact id returned by search_directory.")
 
 
+class SearchGovernmentServicesInput(BaseModel):
+    query: str = Field(
+        description="The caller's words for the government service, e.g. 'I need a drivers license' or 'renew my passport'."
+    )
+
+
+class GetGovernmentServiceInput(BaseModel):
+    service_id: str = Field(description="Government guide id or slug returned by search_government_services.")
+
+
+class SendGovernmentChecklistSmsInput(BaseModel):
+    service_id: str | None = Field(
+        default=None,
+        description="Government service id; defaults to the guide currently in context on this call.",
+    )
+
+
+class BookingRefInput(BaseModel):
+    booking_id: str | None = Field(
+        default=None,
+        description="Booking id; defaults to the booking on this call or the caller's most recent booking.",
+    )
+
+
+class CallerMessagesInput(BaseModel):
+    limit: int = Field(default=5, ge=1, le=20, description="How many recent inbound SMS to return.")
+
+
 class SendInformationSmsInput(BaseModel):
     query: str = Field(
         description="The caller's words for what they want information about, e.g. 'jollof rice' or 'I want to cook a meal'."
@@ -318,6 +364,15 @@ def tool_search_providers(ctx: ToolContext, payload: SearchProvidersInput) -> di
     lon = payload.lon if payload.lon is not None else location.get("lon")
     if lat is None or lon is None:
         raise ToolError("location_missing", "Capture and confirm the caller's location first")
+    # Personal-assistant memory: remember where the caller needed service so a
+    # later call can offer "Should I use your last location, …?".
+    if location.get("location_text"):
+        ctx.caller.saved_location_text = location["location_text"]
+        ctx.caller.saved_lat = float(lat)
+        ctx.caller.saved_lon = float(lon)
+        ctx.caller.saved_location_updated_at = utcnow()
+        ctx.db.flush()
+
     matches = providers.search_providers(
         ctx.db, payload.service_type, lat, lon, limit=payload.limit
     )
@@ -553,6 +608,197 @@ def tool_decline_service_request(ctx: ToolContext, payload: DeclineRequestInput)
     }
 
 
+def tool_get_caller_messages(ctx: ToolContext, payload: CallerMessagesInput) -> dict:
+    """Recent inbound SMS the caller sent to ONECALL (e.g. a long address mid-call)."""
+    rows = ctx.db.execute(
+        select(SmsMessage)
+        .where(SmsMessage.from_number == ctx.caller.phone)
+        .order_by(SmsMessage.created_at.desc())
+        .limit(payload.limit)
+    ).scalars().all()
+    return {
+        "count": len(rows),
+        "messages": [
+            {
+                "id": row.id,
+                "body": row.body,
+                "received_at": isoformat_utc(row.created_at),
+                "linked_to_this_call": row.conversation_id == ctx.conversation.id,
+                "media_count": row.media_count,
+            }
+            for row in rows
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Government service guides
+# ---------------------------------------------------------------------------
+def tool_search_government_services(ctx: ToolContext, payload: SearchGovernmentServicesInput) -> dict:
+    matches = government.find_services(ctx.db, payload.query)
+    return {
+        "query": payload.query,
+        "count": len(matches),
+        "matches": matches,
+        "disclaimer": government.GOVERNMENT_DISCLAIMER,
+        "note": (
+            "Curated public-service guides, not an official government feed. Call get_government_service "
+            "with a matching id for the full documents, steps and official portal. Never invent fees, "
+            "documents or processing times."
+        ),
+    }
+
+
+def tool_get_government_service(ctx: ToolContext, payload: GetGovernmentServiceInput) -> dict:
+    service = government.get_service(ctx.db, payload.service_id or "")
+    if service is None:
+        raise ToolError("service_not_found", "Government service guide not found")
+    state = ctx.state
+    state["gov_service_id"] = service.id
+    ctx.save_state(state)
+    return government.serialize_service(service)
+
+
+def tool_send_government_checklist_sms(
+    ctx: ToolContext, payload: SendGovernmentChecklistSmsInput
+) -> dict:
+    service_id = payload.service_id or ctx.state.get("gov_service_id")
+    if not service_id:
+        raise ToolError("service_missing", "No government service is selected on this call")
+    service = government.get_service(ctx.db, service_id)
+    if service is None:
+        raise ToolError("service_not_found", "Government service guide not found")
+    record = government.send_checklist_sms(ctx.db, ctx.sender, caller=ctx.caller, service=service)
+    ctx.db.flush()
+    state = ctx.state
+    state["gov_service_id"] = service.id
+    ctx.save_state(state)
+    return {
+        "notification_id": record.id,
+        "delivery": record.status,
+        "service": service.name,
+        "agency": service.agency,
+        "official_url": service.official_url,
+        "documents": list(service.documents or []),
+        "steps": list(service.steps or []),
+        "sms_preview": government.build_checklist_sms(service)[:200],
+        "note": (
+            "delivery='sent' means the SMS was handed to Twilio; 'simulated' means SMS is not connected "
+            "(demo or Demo Mode) and nothing reached the caller's phone; 'failed' means the send failed. "
+            "Tell the caller the official URL and first step when it was not sent."
+        ),
+    }
+
+
+def tool_send_official_link_sms(ctx: ToolContext, payload: SendGovernmentChecklistSmsInput) -> dict:
+    service_id = payload.service_id or ctx.state.get("gov_service_id")
+    if not service_id:
+        raise ToolError("service_missing", "No government service is selected on this call")
+    service = government.get_service(ctx.db, service_id)
+    if service is None:
+        raise ToolError("service_not_found", "Government service guide not found")
+    body = (
+        f"[ONECALL official link] {service.name} ({service.agency}) — {service.official_url}. "
+        "Curated guide only; confirm details on the official portal."
+    )[:600]
+    record = notifications.send_notification(
+        ctx.db, ctx.sender, to=ctx.caller.phone, body=body[:600], channel="sms"
+    )
+    ctx.db.flush()
+    return {
+        "notification_id": record.id,
+        "delivery": record.status,
+        "service": service.name,
+        "official_url": service.official_url,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Directions, tracking links and other SMS links
+# ---------------------------------------------------------------------------
+_DIRECTIONS_READY_STATUSES = {
+    "PROVIDER_ACCEPTED",
+    "PROVIDER_EN_ROUTE",
+    "PROVIDER_ARRIVED",
+    "IN_PROGRESS",
+    "COMPLETED",
+}
+
+
+def tool_send_directions_sms(ctx: ToolContext, payload: BookingRefInput) -> dict:
+    booking = _resolve_booking(ctx, payload.booking_id, None)
+    provider = None
+    if booking.provider_id:
+        provider = ctx.db.get(Provider, booking.provider_id)
+    if provider is None or booking.status not in _DIRECTIONS_READY_STATUSES:
+        raise ToolError(
+            "no_provider_assigned",
+            "No provider is assigned to this booking yet, so there are no directions to send.",
+        )
+    origin_lat, origin_lon = booking.lat, booking.lon
+    if origin_lat is None or origin_lon is None:
+        origin_lat, origin_lon = ctx.caller.saved_lat, ctx.caller.saved_lon
+    pin_url = (
+        f"https://www.google.com/maps/search/?api=1&query={provider.lat:.6f},{provider.lon:.6f}"
+    )
+    has_origin = origin_lat is not None and origin_lon is not None
+    if has_origin:
+        directions_url = (
+            "https://www.google.com/maps/dir/?api=1"
+            f"&origin={float(origin_lat):.6f},{float(origin_lon):.6f}"
+            f"&destination={provider.lat:.6f},{provider.lon:.6f}"
+        )
+        distance_km = round(haversine_km(float(origin_lat), float(origin_lon), provider.lat, provider.lon), 1)
+    else:
+        directions_url = pin_url
+        distance_km = None
+    prefix = f"ONECALL directions to {provider.business_name}: "
+    address = provider.address or "see map pin"
+    tail = f" Open in Maps (directions): {directions_url} . Map pin: {pin_url}"
+    budget = max(0, 600 - len(prefix) - len(tail) - 1)
+    if len(address) > budget:
+        address = (address[: max(0, budget - 1)].rstrip() + "…") if budget > 0 else ""
+    body = (prefix + address + tail)[:600]
+    record = notifications.send_notification(
+        ctx.db, ctx.sender, to=ctx.caller.phone, body=body, booking_id=booking.id, channel="sms"
+    )
+    ctx.db.flush()
+    return {
+        "notification_id": record.id,
+        "delivery": record.status,
+        "provider_name": provider.business_name,
+        "provider_address": provider.address,
+        "provider_lat": provider.lat,
+        "provider_lon": provider.lon,
+        "origin_text": booking.location_text or ctx.caller.saved_location_text or "",
+        "origin_lat": origin_lat,
+        "origin_lon": origin_lon,
+        "directions_url": directions_url,
+        "map_url": pin_url,
+        "distance_km": distance_km,
+        "note": (
+            "Links open in Google Maps. distance_km is a straight-line estimate, not road distance; "
+            "follow the map for roads. delivery is the truthful SMS status."
+        ),
+    }
+
+
+def tool_send_tracking_link_sms(ctx: ToolContext, payload: BookingRefInput) -> dict:
+    booking = _resolve_booking(ctx, payload.booking_id, None)
+    url = notifications.tracking_url(ctx.settings.web_base_url, booking.id)
+    body = f"ONECALL: Track booking {booking.reference} here: {url}"
+    record = notifications.send_notification(
+        ctx.db, ctx.sender, to=ctx.caller.phone, body=body, booking_id=booking.id, channel="sms"
+    )
+    ctx.db.flush()
+    return {
+        "notification_id": record.id,
+        "delivery": record.status,
+        "reference": booking.reference,
+        "tracking_url": url,
+    }
+
+
 def _resolve_booking(ctx: ToolContext, booking_id: str | None, reference: str | None):
     state = ctx.state
     booking_id = booking_id or state.get("booking_id")
@@ -561,6 +807,14 @@ def _resolve_booking(ctx: ToolContext, booking_id: str | None, reference: str | 
         booking = ctx.db.get(dispatch.Booking, booking_id)
     if booking is None and reference:
         booking = dispatch.get_booking_by_reference(ctx.db, reference)
+    if booking is None:
+        # Personal-assistant memory: fall back to the caller's most recent
+        # booking from any call so "any update on my booking?" works later.
+        booking = ctx.db.execute(
+            select(dispatch.Booking)
+            .where(dispatch.Booking.caller_id == ctx.caller.id)
+            .order_by(dispatch.Booking.created_at.desc())
+        ).scalars().first()
     if booking is None:
         raise ToolError("booking_not_found", "No booking found for this call")
     if booking.caller_id != ctx.caller.id and ctx.acting_actor not in ("ops", "admin", "system"):
@@ -992,6 +1246,48 @@ TOOL_SPECS: list[ToolSpec] = [
         "Send the caller practical information by SMS (recipes, ingredients, short how-tos). Call first with the caller's query: a stored library entry may match (source='seed' or a previously generated 'llm_agent' entry). If found=false, the LLM agent should compose safe, concise content itself and call again with title, sms_body (ingredients and short steps, <= ~500 chars) and summary; the backend validates it, saves it to the SMS information library and sends it. Returns the stored summary and the truthful delivery status ('sent', 'simulated' or 'failed'). Never generate medical, legal, financial or safety-critical advice, and never claim a text was sent unless delivery='sent'.",
         SendInformationSmsInput,
         tool_send_information_sms,
+    ),
+    ToolSpec(
+        "search_government_services",
+        "Look up curated guides for government services (driver's licence, passport, NIN, TIN, CAC business registration) from the caller's words like 'I need a driver's licence' or 'renew my passport'. Returns matching guides with ids, documents, steps, official portal and a disclaimer. Never invent fees, documents, offices or timelines that are not in the stored guide.",
+        SearchGovernmentServicesInput,
+        tool_search_government_services,
+    ),
+    ToolSpec(
+        "get_government_service",
+        "Load the full stored guide (documents, steps, fee note, processing note, official portal URL) for one government service id. Sets it as the guide in context on this call.",
+        GetGovernmentServiceInput,
+        tool_get_government_service,
+    ),
+    ToolSpec(
+        "send_government_checklist_sms",
+        "Text the caller a concise checklist for the selected government service guide: required documents, first steps and the official portal URL, labelled '[ONECALL guide] ... Confirm details on the official portal.' Returns the truthful delivery status ('sent', 'simulated' or 'failed'). Never claim a text was sent unless delivery='sent'; if not sent, say the official URL and first step aloud.",
+        SendGovernmentChecklistSmsInput,
+        tool_send_government_checklist_sms,
+    ),
+    ToolSpec(
+        "send_official_link_sms",
+        "Text the caller just the official portal link and name of the selected government service guide. Returns truthful delivery status.",
+        SendGovernmentChecklistSmsInput,
+        tool_send_official_link_sms,
+    ),
+    ToolSpec(
+        "send_directions_sms",
+        "Text the caller directions to the assigned provider for their booking: provider name and address plus a Google Maps directions link and map pin (from their service location to the provider). Works once a provider has been assigned; otherwise returns an error and sends nothing. Returns the links and truthful delivery status.",
+        BookingRefInput,
+        tool_send_directions_sms,
+    ),
+    ToolSpec(
+        "send_tracking_link_sms",
+        "Text the caller the tracking link for their booking (live status page). Returns the URL and truthful delivery status.",
+        BookingRefInput,
+        tool_send_tracking_link_sms,
+    ),
+    ToolSpec(
+        "get_caller_messages",
+        "Read recent SMS the caller sent to the ONECALL number (for example a long address, landmark, ID number or detailed request they texted during the call). Use when the caller says they texted/sent you something, or when you need details they mentioned sending by SMS. Messages linked_to_this_call=true were sent during this call.",
+        CallerMessagesInput,
+        tool_get_caller_messages,
     ),
     ToolSpec(
         "escalate_to_human",

@@ -48,6 +48,13 @@ REQUIRED_TOOLS = {
     "search_directory",
     "route_call_to_contact",
     "send_information_sms",
+    "search_government_services",
+    "get_government_service",
+    "send_government_checklist_sms",
+    "send_official_link_sms",
+    "send_directions_sms",
+    "send_tracking_link_sms",
+    "get_caller_messages",
 }
 
 
@@ -92,7 +99,7 @@ def tool_events(ctx, conversation_id):
 # ---------------------------------------------------------------------------
 def test_tool_registry_covers_required_tools_and_schemas():
     assert REQUIRED_TOOLS <= set(TOOLS)
-    assert len(TOOLS) == 23
+    assert len(TOOLS) == 30
     schemas = openai_tool_schemas()
     assert len(schemas) == len(TOOLS)
     for schema in schemas:

@@ -60,12 +60,23 @@ tell the truth about the status at every step.
   a spoken summary), the backend validates it, saves it to the library and labels it AI-generated so
   later calls reuse it. Live emergency connection (`transfer` or outbound `bridge`) is opt-in with
   hard safety defaults; the demo stays simulated.
+- **Always-on personal assistant on the same number:** **government service guides** for Nigerian
+  services — driver's licence (new/renewal, FRSC), passport (new/renewal, NIS), NIN (NIMC), TIN
+  (FIRS), business name/company registration (CAC) — read aloud from curated guides and texted as a
+  checklist (`[ONECALL guide] … Official portal: … Confirm details on the official portal.`) or an
+  official link; **SMS directions** (Google Maps link + pin) after the provider accepts and a
+  **tracking link** on request; **callers can text long details during the call** to the ONECALL
+  number (inbound SMS webhook links the text to the active call, the agent reads it with
+  `get_caller_messages` or sees it in conversation history and uses it, e.g. a full address); and
+  **memory** — the caller's last service location is reused ("Use my last location.") and "Any
+  update on my booking?" works from a later call. Fees are never invented; ONECALL never takes
+  payment and only points to official portals.
 - **Demo Mode (`/demo`):** judges can try everything without a phone: one-click guided scenarios and
   an interactive in-browser call simulator that drive the real orchestrator, tools and database, with
   a live backend-state panel and "act as the provider" accept/decline buttons — using synthetic
   `+1 555 01xx` calls that never send real SMS or dial out.
 - **AI orchestration:** a central orchestrator runs deterministic emergency rules first, then either a
-  hosted OpenAI-compatible model with function calling (23 typed backend tools) or a clearly labelled
+  hosted OpenAI-compatible model with function calling (30 typed backend tools) or a clearly labelled
   deterministic telephone-dialogue adapter when no API key is configured. A post-generation guard
   blocks any claim that a provider accepted unless the database recorded it, and enforces the
   emergency simulation disclosure. LLM errors fall back to the adapter.
@@ -79,11 +90,13 @@ tell the truth about the status at every step.
   SQLite dev/tests.
 - **Stack:** Python 3.12, FastAPI, Pydantic, SQLAlchemy 2, Alembic; PostgreSQL + PostGIS; Next.js 16,
   React 19, TypeScript, Tailwind CSS 4; Twilio SMS; Docker Compose + Nginx.
-- **Testing:** 162 backend tests covering rules, provider search, state machine, dispatch/fallback,
+- **Testing:** 184 backend tests covering rules, provider search, state machine, dispatch/fallback,
   scripted dialogue, emergency workflows, live emergency transfer/bridge and directory routing
-  handoffs, SMS recipe delivery honesty, LLM tool calling with a fake client (including a
-  misbehaving model that tries to skip approval), truth guard, signatures, RBAC/IDOR, notifications,
-  the Conversation Relay WebSocket protocol, REST APIs, and a full end-to-end roadside booking.
+  handoffs, SMS recipe delivery honesty, LLM-generated SMS content, government guides, SMS
+  directions/tracking links, inbound SMS during a call, assistant memory, Demo Mode safety, LLM tool
+  calling with a fake client (including a misbehaving model that tries to skip approval), truth
+  guard, signatures, RBAC/IDOR, notifications, the Conversation Relay WebSocket protocol, REST APIs,
+  and a full end-to-end roadside booking.
 
 ## Challenges we ran into
 
@@ -105,12 +118,14 @@ tell the truth about the status at every step.
 ## Accomplishments we are proud of
 
 - The complete lifecycle works from a real-time WebSocket call through provider acceptance in the
-  portal, SMS/SMS-simulation, tracking page and dashboard, with every step auditable.
+  portal, SMS/SMS-simulation, tracking page and dashboard, with every step auditable — and the same
+  call can answer a passport question, text the checklist, send directions after acceptance, or
+  read an address the caller texted mid-call.
 - Provider decline or timeout produces an honest fallback to the next provider — and never a false
   confirmation.
-- The UI is a cohesive, responsive dark-navy product across landing, tracking, provider portal and
-  operations dashboard, not a generic template.
-- 162 automated tests, including a misbehaving-LLM test proving approval cannot be bypassed.
+- The UI is a cohesive, responsive product across landing, `/demo` simulator, tracking, provider
+  portal and a Twilio-Console-style light operations dashboard, not a generic template.
+- 184 automated tests, including a misbehaving-LLM test proving approval cannot be bypassed.
 
 ## What we learned
 

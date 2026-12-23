@@ -11,15 +11,89 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sqlalchemy import select
+
 from ..config import Settings
 from ..enums import EMERGENCY_SIMULATION_NOTICE, SERVICE_CATEGORY_MAP, SERVICE_LABELS, ServiceType
-from ..services import call_routing, knowledge
+from ..models import Booking
+from ..services import call_routing, government, knowledge
 from ..services.location import extract_safety_affirmation, geocode_text
 from . import rules
 from .rules import EmergencySignal
 from .tools import ToolContext, ToolError, execute_tool
 
 logger = logging.getLogger("onecall.scripted")
+
+# Phrases that mean "the caller texted us something during the call".
+_CALLER_SMS_PHRASES = (
+    "texted you",
+    "texted the",
+    "texted my",
+    "i texted",
+    "i've texted",
+    "i have texted",
+    "sent you a text",
+    "sent a text",
+    "sent you an sms",
+    "sent an sms",
+    "check your text",
+    "check the text",
+    "check my text",
+    "check the sms",
+    "check your sms",
+    "from the sms",
+    "from my sms",
+    "my sms",
+    "sms you",
+)
+_DIRECTIONS_PHRASES = (
+    "direction",
+    "directions",
+    "map link",
+    "map pin",
+    "send me the map",
+    "send the map",
+    "send me a map",
+    "how do i get there",
+    "how do i get to",
+    "how do i find the place",
+    "where exactly is the provider",
+)
+_TRACKING_LINK_PHRASES = (
+    "tracking link",
+    "track link",
+    "tracking url",
+    "send me the link",
+    "text me the link",
+    "send the link",
+    "text the link",
+    "send me my tracking",
+    "text me my tracking",
+    "tracking page",
+)
+_SAVED_LOCATION_PHRASES = (
+    "last location",
+    "same location",
+    "same place",
+    "same area",
+    "last time",
+    "my usual location",
+    "usual place",
+    "saved location",
+    "use my location",
+    "my previous location",
+)
+_GOV_SEND_PHRASES = ("text", "send", "checklist", "sms", "link")
+_GOV_LINK_ONLY_PHRASES = ("link", "portal", "website", "url")
+_STATUS_PHRASES = ("status", "update", "did they accept", "have they accepted", "any news", "my booking", "my request")
+_CROSS_CALL_BOOKING_PHRASES = (
+    "my booking",
+    "my request",
+    "my last booking",
+    "my latest booking",
+    "my previous booking",
+    "booking i made",
+)
 
 # Words that signal the caller wants information sent by SMS.
 _INFO_TRIGGER_WORDS = (
@@ -242,6 +316,161 @@ class ScriptedAgent:
             )
         return "That service isn't available in this demo yet."
 
+    # -- personal-assistant memory ------------------------------------------
+    @staticmethod
+    def _wants_saved_location(text: str) -> bool:
+        normalized = rules._normalize(text)
+        return any(phrase in normalized for phrase in _SAVED_LOCATION_PHRASES)
+
+    @staticmethod
+    def _saved_location_dict(ctx: ToolContext) -> dict | None:
+        caller = ctx.caller
+        if caller.saved_lat is None or caller.saved_lon is None or not caller.saved_location_text:
+            return None
+        return {
+            "raw_text": "saved location",
+            "location_text": caller.saved_location_text,
+            "lat": caller.saved_lat,
+            "lon": caller.saved_lon,
+            "confirmed": True,
+        }
+
+    # -- government service guides -------------------------------------------
+    def _government_reply(self, ctx: ToolContext, service: dict) -> str:
+        self._call(ctx, "get_government_service", service_id=service["id"])
+        state = ctx.state
+        state["flow"] = "government"
+        state["stage"] = "gov_offer"
+        ctx.save_state(state)
+        docs = list(service.get("documents") or [])
+        first = f" For example, you'll need: {docs[0]}." if docs else ""
+        summary = (service.get("summary") or "").strip()
+        agency = service.get("agency") or ""
+        agency_phrase = f" It's handled by the {agency}." if agency else ""
+        return (
+            f"{summary}{agency_phrase}{first} I can text you the full checklist and the official link — "
+            "just say 'text me the checklist'."
+        )
+
+    def _government_followup(self, ctx: ToolContext, text: str) -> str | None:
+        state = ctx.state
+        service_id = state.get("gov_service_id")
+        if not service_id:
+            return None
+        normalized = rules._normalize(text)
+        wants_send = any(word in normalized for word in _GOV_SEND_PHRASES) or rules.is_affirmative(text)
+        if not wants_send:
+            return None
+        link_only = any(word in normalized for word in _GOV_LINK_ONLY_PHRASES) and "checklist" not in normalized and "document" not in normalized
+        try:
+            if link_only:
+                result = self._call(ctx, "send_official_link_sms", service_id=service_id)
+            else:
+                result = self._call(ctx, "send_government_checklist_sms", service_id=service_id)
+        except ToolError as exc:
+            return f"I couldn't prepare that guide: {exc.message}"
+        state = ctx.state
+        state["flow"] = None
+        state["stage"] = None
+        ctx.save_state(state)
+        name = result.get("service") or "that service"
+        delivery = result.get("delivery")
+        if delivery == "sent":
+            if link_only:
+                return f"Done — I've texted you the official link for {name}. Confirm details on the official portal before paying or travelling."
+            return f"Done — I've texted you the {name} checklist with the official link. Confirm details on the official portal before paying or travelling."
+        # Not sent (simulated or failed): read the essentials instead.
+        if link_only:
+            return f"I can't send a text right now. The official link for {name} is {result.get('official_url')}. Confirm details on the official portal."
+        agency = result.get("agency") or ""
+        agency_phrase = f" from the {agency}" if agency else ""
+        docs = list(result.get("documents") or [])
+        first_doc = f" You'll need: {docs[0]}." if docs else ""
+        return (
+            f"I can't send a text right now, so here's the short version for {name}{agency_phrase}.{first_doc} "
+            f"Apply on the official portal at {result.get('official_url')}, and confirm all details there."
+        )
+
+    # -- SMS directions and tracking links ------------------------------------
+    def _handle_directions_sms(self, ctx: ToolContext) -> str:
+        try:
+            result = self._call(ctx, "send_directions_sms")
+        except ToolError as exc:
+            if exc.code == "no_provider_assigned":
+                return (
+                    "No provider is assigned to your booking yet, so I don't have directions to send. "
+                    "Once a provider accepts the job, I can text you the directions and a map link."
+                )
+            return (
+                "I don't have a booking with a provider yet, so there are no directions to send. "
+                "Once a provider is assigned, just ask me and I'll text you the directions."
+            )
+        name = result.get("provider_name") or "your provider"
+        address = result.get("provider_address") or "the map pin"
+        if result.get("delivery") == "sent":
+            return f"Done — I've texted you directions to {name} at {address}, with a Google Maps link."
+        return (
+            f"I can't send a text right now, but {name} is at {address}. "
+            f"Open this map link for directions: {result.get('directions_url')}"
+        )
+
+    def _handle_tracking_link_sms(self, ctx: ToolContext) -> str:
+        try:
+            result = self._call(ctx, "send_tracking_link_sms")
+        except ToolError:
+            return (
+                "You don't have a booking to track yet. Once you book a provider, ask me and I'll text you a tracking link."
+            )
+        reference = result.get("reference") or "your booking"
+        if result.get("delivery") == "sent":
+            return f"Done — I've texted you the tracking link for {reference}. You can follow your provider's status there."
+        return (
+            f"I can't send a text right now. The tracking link for {reference} is {result.get('tracking_url')}."
+        )
+
+    # -- caller SMS sent during the call ---------------------------------------
+    def _caller_sms_reply(self, ctx: ToolContext, text: str) -> str | None:
+        normalized = rules._normalize(text)
+        if not any(phrase in normalized for phrase in _CALLER_SMS_PHRASES):
+            return None
+        try:
+            result = self._call(ctx, "get_caller_messages", limit=3)
+        except ToolError:
+            result = {"count": 0, "messages": []}
+        messages = list(result.get("messages") or [])
+        linked = [m for m in messages if m.get("linked_to_this_call")]
+        pool = linked or messages
+        if not pool:
+            return (
+                "I haven't received a text from your number yet. You can text the details to this same number "
+                "while we're on the call, then tell me you've sent it."
+            )
+        body = (pool[0].get("body") or "").strip()
+        geo = geocode_text(body) if body else None
+        if geo is not None:
+            self._call(ctx, "capture_location", raw_text=body)
+            state = ctx.state
+            state["location"]["confirmed"] = True
+            ctx.save_state(state)
+            if state.get("flow") == "service":
+                stage = state.get("stage")
+                if stage == "awaiting_location":
+                    self._call(ctx, "confirm_location", confirmed=True)
+                    return f"Got your text — I have your location as {geo.location_text}. " + self._present_options(ctx)
+                if stage == "awaiting_safety":
+                    return (
+                        f"Got your text — I have your location as {geo.location_text}. "
+                        "First, are you somewhere safe, away from moving traffic?"
+                    )
+            return (
+                f"Got your text — I've saved your location as {geo.location_text}. "
+                "Tell me what you need help with, for example a mechanic or an electrician."
+            )
+        return (
+            "Thanks — I've got your text message and it's attached to this call. "
+            "Tell me what you'd like me to do with it, or which area of Lagos it's near."
+        )
+
     # -- SMS information library (recipes, etc.) ----------------------------
     def _looks_like_info_request(self, ctx: ToolContext, text: str) -> bool:
         normalized = rules._normalize(text)
@@ -349,15 +578,19 @@ class ScriptedAgent:
                 "lon": geo.lon,
                 "confirmed": True,
             }
+        elif self._wants_saved_location(text) and self._saved_location_dict(ctx) is not None:
+            state["location"] = self._saved_location_dict(ctx)
         else:
             state["location"] = None
 
+        location = state.get("location") or {}
+        location_text = location.get("location_text")
         if service_type in (ServiceType.MECHANIC, ServiceType.TOWING):
             state["stage"] = "awaiting_safety"
             ctx.save_state(state)
-            if geo is not None:
+            if location_text:
                 return (
-                    f"Okay, a {_label(service_type)} near {geo.location_text}. "
+                    f"Okay, a {_label(service_type)} near {location_text}. "
                     "First, are you somewhere safe, away from moving traffic?"
                 )
             return (
@@ -365,10 +598,10 @@ class ScriptedAgent:
                 "First, are you somewhere safe, away from moving traffic?"
             )
 
-        if geo is not None:
+        if location_text:
             state["stage"] = "ready"
             ctx.save_state(state)
-            return "I can help with that. I have your location as " + geo.location_text + ". " + self._present_options(ctx)
+            return "I can help with that. I have your location as " + location_text + ". " + self._present_options(ctx)
 
         state["stage"] = "awaiting_location"
         ctx.save_state(state)
@@ -469,6 +702,15 @@ class ScriptedAgent:
 
     def _awaiting_location(self, ctx: ToolContext, text: str) -> str:
         geo = geocode_text(text)
+        if geo is None and self._wants_saved_location(text):
+            saved = self._saved_location_dict(ctx)
+            if saved is not None:
+                self._call(ctx, "capture_location", raw_text=saved["location_text"])
+                state = ctx.state
+                state["location"] = saved
+                ctx.save_state(state)
+                self._call(ctx, "confirm_location", confirmed=True)
+                return f"Got it, {saved['location_text']} — your last location. " + self._present_options(ctx)
         if geo is None:
             return (
                 "Sorry, I couldn't place that. Which area of Lagos are you in? "
@@ -642,11 +884,57 @@ class ScriptedAgent:
         if signal.emergency:
             return self.start_emergency(ctx, text, signal)
 
+        normalized = rules._normalize(text)
         flow = state.get("flow")
         stage = state.get("stage")
 
+        # Follow-up to a government guide ("text me the checklist").
+        if flow == "government" and stage == "gov_offer":
+            reply = self._government_followup(ctx, text)
+            if reply is not None:
+                return reply
+            state = ctx.state
+            state["flow"] = None
+            state["stage"] = None
+            ctx.save_state(state)
+
         if flow == "info" and stage == "awaiting_topic":
             return self._handle_info(ctx, text, awaiting_topic=True)
+
+        # Caller texted something to the ONECALL number during the call.
+        sms_reply = self._caller_sms_reply(ctx, text)
+        if sms_reply is not None:
+            return sms_reply
+
+        # SMS directions / tracking link requests.
+        if any(phrase in normalized for phrase in _DIRECTIONS_PHRASES):
+            return self._handle_directions_sms(ctx)
+        if any(phrase in normalized for phrase in _TRACKING_LINK_PHRASES):
+            return self._handle_tracking_link_sms(ctx)
+
+        # Personal-assistant memory: "any update on my booking?" on a later call.
+        if (
+            not state.get("booking_id")
+            and any(phrase in normalized for phrase in _STATUS_PHRASES)
+            and any(phrase in normalized for phrase in _CROSS_CALL_BOOKING_PHRASES)
+        ):
+            latest = (
+                ctx.db.execute(
+                    select(Booking)
+                    .where(Booking.caller_id == ctx.caller.id)
+                    .order_by(Booking.created_at.desc())
+                )
+                .scalars()
+                .first()
+            )
+            if latest is not None:
+                state["booking_id"] = latest.id
+                state["booking_reference"] = latest.reference
+                state["flow"] = "service"
+                state["stage"] = "awaiting_provider"
+                ctx.save_state(state)
+                return self._awaiting_provider(ctx, text)
+            return "I couldn't find a booking for your number yet. Tell me what you need and I can arrange it."
 
         # Directory call routing ("transfer me to GTBank customer support").
         route_intent = self._route_intent(text)
@@ -664,6 +952,11 @@ class ScriptedAgent:
         if self._looks_like_info_request(ctx, text):
             return self._handle_info(ctx, text)
 
+        # Government service guides ("I need a drivers license", "renew my passport").
+        gov_matches = government.find_services(ctx.db, text, limit=1)
+        if gov_matches and gov_matches[0].get("score", 0) >= 2:
+            return self._government_reply(ctx, gov_matches[0])
+
         if flow == "service":
             if stage == "awaiting_safety":
                 return self._awaiting_safety(ctx, text)
@@ -677,15 +970,11 @@ class ScriptedAgent:
                 # Fall through to handle a new request.
                 stage = None
 
-        normalized = rules._normalize(text)
         if not normalized:
             return "Sorry, I didn't catch that. Could you say that again?"
 
         # Status question about an existing booking on this call.
-        if state.get("booking_id") and any(
-            phrase in normalized
-            for phrase in ("status", "update", "did they accept", "have they accepted", "any news", "my booking", "my request")
-        ):
+        if state.get("booking_id") and any(phrase in normalized for phrase in _STATUS_PHRASES):
             state["flow"] = "service"
             state["stage"] = "awaiting_provider"
             ctx.save_state(state)
@@ -698,15 +987,16 @@ class ScriptedAgent:
             ("hi ", "hello ", "good morning", "good afternoon", "good evening")
         ):
             return (
-                "Hello, you've reached ONECALL. Tell me what you need help with — "
-                "for example a mechanic, an electrician, or a plumber."
+                "Hello, you've reached ONECALL, your personal assistant. Tell me what you need — "
+                "a mechanic, an electrician, a plumber, or a government service like a driver's licence or passport."
             )
 
         if any(p in normalized for p in ("what can you do", "how does this work", "what services", "help me understand")):
             return (
-                "ONECALL finds and books local services with one call: mechanics, towing, electricians, plumbers and "
-                "technicians. I can also transfer you to a business in my directory, or text you a recipe with its "
-                "ingredients. What do you need?"
+                "ONECALL is your personal assistant on one call: I book mechanics, towing, electricians, plumbers and "
+                "technicians, share government service guides like driver's licences and passports, route you to "
+                "businesses in my directory, text you checklists, directions, tracking links and recipes, and I can "
+                "read details you text me during the call. What do you need?"
             )
 
         if any(p in normalized for p in ("human", "real person", "operator", "speak to someone")):
@@ -723,6 +1013,6 @@ class ScriptedAgent:
             return self._answer_info(ctx, classified.info_intents[0])
 
         return (
-            "I can help with roadside assistance like a mechanic or towing, and home services like an electrician, "
-            "plumber, or technician. What do you need help with?"
+            "I can help with roadside assistance like a mechanic or towing, home services like an electrician, "
+            "plumber or technician, or government guides like a driver's licence or passport. What do you need help with?"
         )

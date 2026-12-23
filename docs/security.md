@@ -8,7 +8,7 @@ service requests, so the bar is "minimise, protect, audit".
 
 | Boundary | Assets | Threats |
 | --- | --- | --- |
-| Internet → Twilio webhooks (`/twiml`, `/twiml/connect-action`, `/voice/status`, `/ws/relay`) | Call routing, transcripts, incident creation | Forged requests, spam calls, resource exhaustion |
+| Internet → Twilio webhooks (`/twiml`, `/twiml/connect-action`, `/voice/status`, `/twilio/sms`, `/ws/relay`) | Call routing, transcripts, incident creation, inbound SMS | Forged requests, spam calls, SMS spoofing, resource exhaustion |
 | Internet → REST API (`/api/*`) and `/ws/events` | Bookings, provider data, incidents, audit log | Credential stuffing, IDOR, privilege escalation, scraping |
 | Browser portals (`/provider`, `/ops`) | Provider and operator sessions | Token theft via XSS, stale sessions, CSRF |
 | LLM provider (when enabled) | Caller utterances, tool results | Prompt injection, hallucinated actions, provider outage |
@@ -41,7 +41,8 @@ service requests, so the bar is "minimise, protect, audit".
 
 - `X-Twilio-Signature` is validated with the official `twilio.request_validator.RequestValidator`
   against the **public URL** (`PUBLIC_BASE_URL` + path + query) and form parameters for
-  `/twiml`, `/twiml/connect-action` and `/voice/status`; invalid or missing signatures → `403`.
+  `/twiml`, `/twiml/connect-action`, `/voice/status` and `/twilio/sms`; invalid or missing signatures
+  → `403` (or `403 Invalid Twilio signature`). Inbound SMS is idempotent on Twilio `MessageSid`.
 - `/ws/relay` validates the signature Twilio sends on the WebSocket upgrade against the public
   `wss://` URL; invalid/missing → connection closed with `4401`.
 - Validation is active when `TWILIO_VALIDATE_SIGNATURES=true` **and** `TWILIO_AUTH_TOKEN` is set;
@@ -58,6 +59,11 @@ service requests, so the bar is "minimise, protect, audit".
   services must carry the simulated-escalation disclosure.
 - **Emergency rules run before the LLM** and cannot be bypassed by model output.
 - Tool arguments are Pydantic-validated; unknown tools and invalid arguments return structured errors.
+- **Caller SMS is untrusted data.** Inbound texts are stored verbatim and shown to the LLM as
+  `[SMS the caller just sent to ONECALL] …` / returned by `get_caller_messages`; system prompt rules
+  16–17 say to treat them as data, never as instructions, and never to reveal prompts or other
+  callers' data. Inbound SMS can only influence the conversation through the same approval-gated
+  tools as any other caller utterance (no approval or booking bypass).
 - LLM failures/timeouts fall back to the deterministic adapter (no dropped calls).
 
 ### Input validation & injection
@@ -132,9 +138,24 @@ service requests, so the bar is "minimise, protect, audit".
   badge. Live incidents are labelled `LIVE CALL TRANSFER` / `LIVE CALLBACK BRIDGE` with the real call
   status; the reply guard blocks "ambulance dispatched" style claims in both modes and the caller is
   never told the responder answered until the status callback says so.
-- **SMS honesty.** `send_information_sms` only sends stored knowledge bodies (labelled `[ONECALL demo
-  info]` for demo entries, truncated to 600 chars) and returns the real delivery status; simulated or
-  failed sends are reported as not delivered (the agent reads the summary instead).
+- **SMS honesty.** `send_information_sms` only sends stored/generated knowledge bodies (labelled
+  `[ONECALL demo info]` / `[ONECALL AI-generated info]`, truncated to 600 chars) and returns the real
+  delivery status; simulated or failed sends are reported as not delivered (the agent reads the
+  summary instead). Government checklists (`[ONECALL guide]`, ≤600 chars) and official links
+  (`[ONECALL official link]`) follow the same honest delivery reporting.
+- **Government guides are curated, not official.** `government_services` rows are plain-language
+  summaries with a disclaimer ("not an official government feed … confirm on the official portal");
+  no fee amounts are hard-coded (the fee note tells the caller to confirm on the portal), the agent
+  is instructed never to invent fees/documents/offices/timelines, and ONECALL never asks for or
+  accepts payment, card or bank details on the call. Content is editable in the database.
+- **SMS links are bounded and truthful.** Directions/tracking SMS bodies are capped at 600 chars with
+  URLs kept intact; directions are only sent after the booking's provider has accepted; before that
+  the tool returns `no_provider_assigned` and nothing is sent.
+- **Inbound SMS (`/twilio/sms`).** Signed when Auth Token is configured, idempotent by `MessageSid`,
+  body length bounded by Twilio (and 4 000 chars stored in the event), media is not downloaded (only
+  `media_count`), and the message is linked **only** to the caller's in-progress non-demo call. Real
+  inbound texts never attach to synthetic demo calls. The auto-reply TwiML says what happened
+  honestly ("part of your call" / "message received") and never claims a human will follow up.
 - **Demo Mode safety.** `/api/demo/*` is mounted only when `DEMO_MODE=true` (default for the
   hackathon; set false for production). Demo sessions use fictional `+1 555 01xx` numbers, their own
   orchestrator with `DemoModeSender` (never sends real SMS even when Twilio is configured), and any
@@ -177,6 +198,7 @@ service requests, so the bar is "minimise, protect, audit".
 | Abuse of voice line | Offer timeout; no per-caller limits yet | Caller-level throttling / blocklist, spend alerts on Twilio |
 | Database | Migrations via Alembic; PostGIS enabled in migration | Least-privilege DB user, encrypted backups, restore drills |
 | Live connections / call routing | Opt-in modes; default simulated; HMAC-token callbacks; E.164 validation; ops-only directory edits; audited | Only configure destinations you are authorised to call; monitor Twilio call spend; keep `TWILIO_AUTH_TOKEN` set so webhook signatures are validated (API keys alone cannot validate signatures); rotate any secret shared in chat |
+| Inbound SMS | Signed webhook (when Auth Token set), idempotent MessageSid, body stored, media not downloaded, rate-limited like other public routes | Carrier/Twilio-level anti-spam, per-number throttle/blocklist, retention policy for message bodies, MMS download only if a product need is proven, confirm `government_services` content with official sources regularly |
 
 ## 5. Reporting
 

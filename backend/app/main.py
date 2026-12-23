@@ -15,7 +15,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import __version__
-from .api import auth, caller, demo as demo_api, health, ops, provider, relay, voice
+from .api import (
+    auth,
+    caller,
+    demo as demo_api,
+    government,
+    health,
+    ops,
+    provider,
+    relay,
+    sms,
+    voice,
+)
 from .config import Settings, get_settings
 from .context import build_context
 from .services.dispatch import DispatchError
@@ -154,6 +165,8 @@ def create_app(
     app.include_router(provider.router)
     app.include_router(ops.router)
     app.include_router(caller.router)
+    app.include_router(government.router)
+    app.include_router(sms.router)
     app.include_router(voice.router)
     app.include_router(relay.router)
     if settings.demo_mode:

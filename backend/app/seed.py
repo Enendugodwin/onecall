@@ -19,7 +19,7 @@ from .enums import (
     SERVICE_CATEGORY_MAP,
     VerificationStatus,
 )
-from .models import Base, DirectoryContact, KnowledgeSource, Provider, ProviderService, User
+from .models import Base, DirectoryContact, GovernmentService, KnowledgeSource, Provider, ProviderService, User
 from .security import hash_password
 
 logger = logging.getLogger("onecall.seed")
@@ -320,9 +320,258 @@ DEMO_KNOWLEDGE: list[dict] = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Government service guides (curated public-information summaries)
+# ---------------------------------------------------------------------------
+# These are plain-language guides assembled from public information, not an
+# official government feed. Requirements and fees change; every reply and SMS
+# tells the caller to confirm on the official portal. No fees are hard-coded.
+_GUIDE_NOTE = (
+    "Curated public-service guide reviewed December 2026 — not an official government feed. "
+    "Requirements, fees and steps can change; always confirm on the official portal before paying or travelling."
+)
+
+DEMO_GOVERNMENT_SERVICES: list[dict] = [
+    {
+        "slug": "drivers-licence-new",
+        "name": "New driver's licence",
+        "agency": "Federal Road Safety Corps (FRSC)",
+        "category": "licensing",
+        "aliases": [
+            "driver's licence", "drivers licence", "driver's license", "drivers license",
+            "driving licence", "driving license", "get a driver licence", "get a drivers license",
+            "new licence", "new license", "learners permit", "learner's permit", "frsc",
+        ],
+        "summary": (
+            "New driver's licences in Nigeria are issued by the Federal Road Safety Corps (FRSC). "
+            "Apply on the official FRSC driver's licence portal, pay the fee shown there, then attend "
+            "a licence centre for biometric capture and your driving test where required."
+        ),
+        "documents": [
+            "A valid means of identification (NIN slip, national ID card or international passport)",
+            "Proof of age (birth certificate or sworn age declaration)",
+            "Passport photographs as requested by the portal",
+            "Learner's permit and driving-school or test records where applicable",
+        ],
+        "steps": [
+            "Apply on the official FRSC driver's licence portal (nigeriadriverslicence.frsc.gov.ng) and complete the application form.",
+            "Pay the fee shown on the portal for your chosen validity period and vehicle category.",
+            "Book and attend an FRSC Driver's Licence Centre for biometric capture, eye/medical check and driving test where required.",
+            "Collect your temporary licence or acknowledgement and track your permanent card.",
+        ],
+        "fee_note": "Fees depend on licence validity and vehicle category and can change — confirm the exact amount on the official portal before paying.",
+        "processing_note": "A temporary licence is often issued after capture; permanent cards take longer — confirm the timeline at your centre.",
+        "official_url": "https://nigeriadriverslicence.frsc.gov.ng",
+        "official_phone": None,
+        "source_note": _GUIDE_NOTE,
+    },
+    {
+        "slug": "drivers-licence-renewal",
+        "name": "Driver's licence renewal",
+        "agency": "Federal Road Safety Corps (FRSC)",
+        "category": "licensing",
+        "aliases": [
+            "renew my driver's licence", "renew my drivers licence", "renew my driver's license",
+            "renew my drivers license", "renew driver's licence", "renew drivers license",
+            "driver's licence renewal", "drivers licence renewal", "driver's license renewal",
+            "drivers license renewal", "licence renewal", "license renewal", "renew my licence",
+            "renew my license", "frsc",
+        ],
+        "summary": (
+            "You can renew a Nigerian driver's licence through the FRSC portal, normally starting from "
+            "about 30 days before it expires. Apply and pay online, then attend a Driver's Licence "
+            "Centre for a biometric refresh before collecting your new card."
+        ),
+        "documents": [
+            "Your current or expired driver's licence number",
+            "NIN or another valid means of identification",
+            "Passport photographs as requested by the portal",
+        ],
+        "steps": [
+            "Start a renewal application on the official FRSC driver's licence portal (nigeriadriverslicence.frsc.gov.ng).",
+            "Confirm your details, choose the validity period and pay the fee shown on the portal.",
+            "Book and attend a Driver's Licence Centre for biometric capture or refresh.",
+            "Collect your temporary licence and track your permanent card.",
+        ],
+        "fee_note": "Renewal fees depend on the validity period (for example 3 or 5 years) and vehicle category — confirm the exact amount on the official portal.",
+        "processing_note": "Renewals are usually faster than first-time applications once your biometrics are refreshed — confirm at your centre.",
+        "official_url": "https://nigeriadriverslicence.frsc.gov.ng",
+        "official_phone": None,
+        "source_note": _GUIDE_NOTE,
+    },
+    {
+        "slug": "passport-new",
+        "name": "New international passport",
+        "agency": "Nigeria Immigration Service (NIS)",
+        "category": "identity",
+        "aliases": [
+            "international passport", "new passport", "apply for a passport", "get a passport",
+            "passport application", "first passport", "nigerian passport", "passport",
+            "immigration",
+        ],
+        "summary": (
+            "Nigerian passports are issued by the Nigeria Immigration Service (NIS). Apply and pay on "
+            "the official passport portal (passport.immigration.gov.ng), book an appointment, then "
+            "attend the passport office for biometrics and document checks."
+        ),
+        "documents": [
+            "National Identification Number (NIN)",
+            "Birth certificate or age declaration",
+            "Documents showing Nigerian citizenship or parentage as requested by the portal",
+            "Recent passport photographs (uploaded where required)",
+            "A valid means of identification",
+        ],
+        "steps": [
+            "Fill the application on the official NIS passport portal (passport.immigration.gov.ng) and upload the required details.",
+            "Pay the passport fee shown on the portal and choose your passport type and validity.",
+            "Book an appointment at your chosen passport office.",
+            "Attend with your documents for biometric capture and interview, then track production and collect.",
+        ],
+        "fee_note": "Fees depend on passport type, age and validity and can change — confirm the exact amount on the official portal.",
+        "processing_note": "Processing times vary by office and passport type — the portal shows current timelines.",
+        "official_url": "https://passport.immigration.gov.ng",
+        "official_phone": None,
+        "source_note": _GUIDE_NOTE,
+    },
+    {
+        "slug": "passport-renewal",
+        "name": "Passport renewal or re-issue",
+        "agency": "Nigeria Immigration Service (NIS)",
+        "category": "identity",
+        "aliases": [
+            "renew my passport", "renew passport", "passport renewal", "renewal of passport",
+            "renewal of my passport", "renew my international passport", "renew international passport",
+            "expired passport", "reissue my passport", "re-issue passport", "lost passport",
+            "passport reissue", "passport",
+        ],
+        "summary": (
+            "You can renew or re-issue a Nigerian passport on the official NIS passport portal. "
+            "Apply and pay online, book an appointment, and attend the passport office for biometrics; "
+            "Nigerians abroad use the NIS diaspora portal (passportintl.immigration.gov.ng)."
+        ),
+        "documents": [
+            "Old passport (or a police report if it was lost)",
+            "National Identification Number (NIN)",
+            "Birth certificate or age declaration where required",
+            "Passport photograph upload as requested by the portal",
+            "Completed application and payment confirmation",
+        ],
+        "steps": [
+            "Start a renewal or re-issue application on the official NIS passport portal (passport.immigration.gov.ng).",
+            "Complete your details, pay the fee shown and book an appointment at your chosen passport office.",
+            "Attend with your documents for biometric capture and document checks.",
+            "Track the application on the portal and collect your new passport when ready.",
+        ],
+        "fee_note": "Fees depend on passport type/validity and any re-issue category — confirm the exact amount on the official portal.",
+        "processing_note": "Timelines vary by office and application type — check the current estimate on the portal.",
+        "official_url": "https://passport.immigration.gov.ng",
+        "official_phone": None,
+        "source_note": _GUIDE_NOTE,
+    },
+    {
+        "slug": "nin-enrolment",
+        "name": "National Identification Number (NIN)",
+        "agency": "National Identity Management Commission (NIMC)",
+        "category": "identity",
+        "aliases": [
+            "nin", "national identification number", "national id", "national identity number",
+            "nimc", "id card", "national identity card", "enrol for nin", "get my nin", "nin slip",
+        ],
+        "summary": (
+            "NIN enrolment is handled by NIMC. Book or visit an enrolment centre with your documents, "
+            "capture your biometrics and collect your NIN slip; the NIN is normally required for a "
+            "passport and a driver's licence."
+        ),
+        "documents": [
+            "Birth certificate or age declaration",
+            "A valid means of identification",
+            "Proof of address where requested",
+            "Passport photographs as requested at the centre",
+        ],
+        "steps": [
+            "Locate and book an enrolment centre through NIMC (nimc.gov.ng).",
+            "Attend with your documents for data capture and biometrics (fingerprints, photo, signature).",
+            "Collect your NIN slip or acknowledgement and follow up on your ID card.",
+        ],
+        "fee_note": "Some NIMC services have fees and others are free — confirm on the official NIMC website before paying anyone.",
+        "processing_note": "Card collection timelines vary by centre — confirm current procedures on the NIMC website.",
+        "official_url": "https://nimc.gov.ng",
+        "official_phone": None,
+        "source_note": _GUIDE_NOTE,
+    },
+    {
+        "slug": "tin-registration",
+        "name": "Tax Identification Number (TIN)",
+        "agency": "Federal Inland Revenue Service (FIRS) and state revenue services",
+        "category": "tax",
+        "aliases": [
+            "tax identification number", "tin number", "my tin", "get a tin", "register for tax",
+            "tax registration", "tax id", "firs", "tax identification",
+        ],
+        "summary": (
+            "Individuals and businesses can register for a Tax Identification Number (TIN) through "
+            "FIRS or their state internal revenue service. Have your ID and address details ready — "
+            "companies normally also need their CAC registration. Confirm the current channel on the "
+            "FIRS website (firs.gov.ng)."
+        ),
+        "documents": [
+            "A valid means of identification",
+            "Proof of address",
+            "CAC certificate and incorporation documents for companies",
+            "Phone number and email address",
+        ],
+        "steps": [
+            "Visit the FIRS website (firs.gov.ng) or your state internal revenue service to start registration.",
+            "Complete the taxpayer registration form with your ID and address details.",
+            "Companies should have their CAC registration details ready.",
+            "Keep the TIN confirmation for filing and payments.",
+        ],
+        "fee_note": "TIN registration is generally free — confirm on the official FIRS or state revenue website before paying any agent.",
+        "processing_note": "Online registration is often quick; confirm current timelines on the official website.",
+        "official_url": "https://www.firs.gov.ng",
+        "official_phone": None,
+        "source_note": _GUIDE_NOTE,
+    },
+    {
+        "slug": "business-name-cac",
+        "name": "Business name or company registration",
+        "agency": "Corporate Affairs Commission (CAC)",
+        "category": "business",
+        "aliases": [
+            "business registration", "register a business", "register my business", "register a company",
+            "company registration", "business name registration", "register business name",
+            "incorporate a company", "cac", "register a business name",
+        ],
+        "summary": (
+            "Business names and companies are registered with the Corporate Affairs Commission (CAC). "
+            "Create an account on the CAC portal, search and reserve a name, complete the registration "
+            "and pay the fee shown, then download your certificate."
+        ),
+        "documents": [
+            "Valid means of identification of the proprietor or directors",
+            "Passport photograph",
+            "Proof of address of the business",
+            "Email address and phone number",
+            "Memorandum and articles of association for limited companies",
+        ],
+        "steps": [
+            "Create or sign in to your account on the CAC portal (cac.gov.ng).",
+            "Search for availability and reserve your business or company name.",
+            "Complete the registration form, upload the required documents and pay the fee shown.",
+            "Download your certificate and keep the registration details safe.",
+        ],
+        "fee_note": "Fees depend on the business type and can change — confirm the exact amount on the CAC portal.",
+        "processing_note": "Processing time depends on the application type and document checks — track it on the portal.",
+        "official_url": "https://www.cac.gov.ng",
+        "official_phone": None,
+        "source_note": _GUIDE_NOTE,
+    },
+]
+
+
 def seed_demo(db: Session, settings: Settings) -> dict:
-    """Create demo providers, directory contacts, knowledge entries and logins if missing."""
-    created = {"providers": 0, "users": 0, "contacts": 0, "knowledge": 0}
+    """Create demo providers, directory contacts, guides, knowledge entries and logins if missing."""
+    created = {"providers": 0, "users": 0, "contacts": 0, "knowledge": 0, "government_services": 0}
     password_hash = hash_password(settings.demo_password)
 
     def ensure_user(email: str, role: str, display_name: str, provider_id: str | None = None) -> None:
@@ -403,6 +652,14 @@ def seed_demo(db: Session, settings: Settings) -> dict:
             db.add(KnowledgeSource(**knowledge_spec))
             created["knowledge"] += 1
 
+    for service_spec in DEMO_GOVERNMENT_SERVICES:
+        existing_service = db.execute(
+            select(GovernmentService).where(GovernmentService.slug == service_spec["slug"])
+        ).scalar_one_or_none()
+        if existing_service is None:
+            db.add(GovernmentService(**service_spec))
+            created["government_services"] += 1
+
     db.flush()
     return created
 
@@ -420,7 +677,8 @@ def main() -> None:  # pragma: no cover - CLI entry point
         "Seed complete:",
         result,
         f"(total demo providers configured: {len(DEMO_PROVIDERS)}, "
-        f"directory contacts: {len(DEMO_CONTACTS)}, knowledge entries: {len(DEMO_KNOWLEDGE)})",
+        f"directory contacts: {len(DEMO_CONTACTS)}, knowledge entries: {len(DEMO_KNOWLEDGE)}, "
+        f"government guides: {len(DEMO_GOVERNMENT_SERVICES)})",
     )
 
 

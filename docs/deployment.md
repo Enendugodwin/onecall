@@ -227,10 +227,17 @@ LLM_MODEL=gpt-4o-mini
 1. **Phone number → Configure** (or build a TwiML App and attach it to the number):
    - *A call comes in*: **Webhook**, `POST`, `https://your-public-host/twiml`
    - Optional *Call status changes*: `POST https://your-public-host/voice/status`
+   - *Messaging → A message comes in* (same number page, or Messaging → Services): **Webhook**,
+     `POST`, `https://your-public-host/twilio/sms` — lets callers text a long address/detail to
+     ONECALL during a call. Keep `TWILIO_AUTH_TOKEN` set so the SMS webhook is signature-validated.
 2. Save, then call the number from any phone. Twilio fetches `/twiml`, which returns
    `<Connect><ConversationRelay url="wss://your-public-host/ws/relay" ...>` and opens the WebSocket.
 3. Watch the live call in `/ops` and the offer in `/provider` (open the provider portal on a second
    device or tab to accept within 45 seconds).
+4. Try the personal-assistant moments on the same call: *"I need to renew my passport"* → *"Text me
+   the checklist"* (SMS checklist arrives; the SMS auto-reply only sends if the Messaging webhook is
+   configured), *"Please text me the directions"* after a provider accepts, and while on the call
+   text your address to the ONECALL number then say *"I've texted you the address."*
 
 ### Troubleshooting a real call
 
@@ -241,6 +248,8 @@ LLM_MODEL=gpt-4o-mini
 | Caller hears the greeting then silence | Backend cannot create the conversation: check backend logs; confirm the tunnel/VPS reaches the backend; check `LLM_MODE` (scripted mode needs no key). |
 | Twilio error on invalid voice/provider | The `ttsProvider`/`voice` combination is unsupported; leave the defaults (`Google` / `en-US-Chirp3-HD-Aoede`) or use a voice documented for Conversation Relay. |
 | No SMS arrives | With Twilio credentials set, SMS is sent from `TWILIO_PHONE_NUMBER` (trial accounts can only text verified numbers). Check `/api/ops/*` is not needed — inspect the `notifications` table / logs for `failed`. Without credentials, notifications are recorded as `simulated`. |
+| Texting the ONECALL number does nothing / 404 | The number's **Messaging → A message comes in** webhook must point at `https://your-public-host/twilio/sms` (POST). If `TWILIO_AUTH_TOKEN` is set, `PUBLIC_BASE_URL` must match the URL Twilio called or signature validation returns 403. Without a stored profile/account SID you can still test locally with `POST http://127.0.0.1:8000/twilio/sms` (form `From`, `To`, `Body`, `MessageSid`). |
+| Government guide / directions SMS says it couldn't send | SMS delivery is simulated (no Twilio credentials) or failed; the agent reads the official URL / address aloud instead. Configure Twilio + a trial-verified caller number to receive real texts. |
 | Trial account limitation | Some Conversation Relay features/providers may be unavailable on trial accounts; upgrade the account or adjust provider/voice settings. |
 
 ### LLM configuration

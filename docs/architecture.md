@@ -23,12 +23,14 @@ flowchart LR
         Orch["agent/orchestrator.py<br/>emergency rules → dialogue → truth guard"]
         LLM["agent/llm_agent.py<br/>OpenAI-compatible tool calling"]
         Scripted["agent/scripted.py<br/>labelled local adapter"]
-        Tools["agent/tools.py<br/>23 validated tools"]
+        Tools["agent/tools.py<br/>30 validated tools"]
         Dispatch["services/dispatch.py<br/>state machine · offers · fallback"]
         Providers["services/providers.py<br/>PostGIS / haversine search"]
         Emergency["services/emergency.py + emergency_connect.py<br/>incidents · simulated / live connect"]
         Routing["services/call_routing.py<br/>contact directory · call transfer / bridge"]
         Know["services/knowledge.py<br/>SMS information library"]
+        Govt["services/government.py<br/>curated government guides"]
+        InSms["services/inbound_sms.py<br/>caller texts during a call"]
         Notify["services/notifications.py<br/>Twilio SMS / simulated"]
         Hub["events.py<br/>in-process EventHub"]
     end
@@ -44,11 +46,14 @@ flowchart LR
     Tools --> Emergency
     Tools --> Routing
     Tools --> Know
+    Tools --> Govt
+    Tools --> InSms
     Dispatch --> Notify
     Tools --> Notify
 
     DB[("PostgreSQL + PostGIS<br/>(SQLite in dev/tests)")] --- BackendApp
-    Backend -->|REST /api/*| Frontend["Next.js frontend<br/>/ · /track/[id] · /provider · /ops"]
+    TW["Twilio Messaging<br/>POST /twilio/sms"] --> InSms
+    Backend -->|REST /api/*| Frontend["Next.js frontend<br/>/ · /demo · /track/[id] · /provider · /ops"]
     Hub -->|"WS /ws/events"| Frontend
     ProviderUser["Provider (browser)"] --> Frontend
     OpsUser["Operations (browser)"] --> Frontend
@@ -65,7 +70,7 @@ onecall/
 │   │   ├── config.py          pydantic-settings configuration (env vars / .env)
 │   │   ├── context.py         AppContext: engine, session factory, hub, sender, orchestrator
 │   │   ├── database.py        engine/session helpers (SQLite + PostgreSQL)
-│   │   ├── models.py          SQLAlchemy ORM models (16 tables)
+│   │   ├── models.py          SQLAlchemy ORM models (20 tables)
 │   │   ├── enums.py           statuses, labels, service categories, simulation notice
 │   │   ├── security.py        scrypt password hashing, JWT create/decode
 │   │   ├── events.py          EventHub pub/sub for WebSocket live updates
@@ -73,7 +78,7 @@ onecall/
 │   │   ├── seed.py            clearly-labelled Lagos demo data
 │   │   ├── agent/
 │   │   │   ├── rules.py       deterministic emergency detection, intent classification, yes/no
-│   │   │   ├── tools.py       typed tool registry (19 tools) + ToolContext
+│   │   │   ├── tools.py       typed tool registry (30 tools) + ToolContext
 │   │   │   ├── llm_agent.py   hosted-LLM tool-calling loop (OpenAI-compatible)
 │   │   │   ├── scripted.py    deterministic telephone dialogue adapter (no key required)
 │   │   │   └── orchestrator.py emergency-first orchestration + reply truth guard
@@ -84,6 +89,8 @@ onecall/
 │   │   │   ├── emergency_connect.py  live emergency connection state (requested→dialing→connected→…)
 │   │   │   ├── call_routing.py       contact directory lookup + routed-call state machine
 │   │   │   ├── knowledge.py   SMS information library (stored demo entries + LLM-generated entries)
+│   │   │   ├── government.py  curated government service guides + checklist/official-link SMS
+│   │   │   ├── inbound_sms.py inbound SMS storage, active-call linking, caller_sms events
 │   │   │   ├── demo.py        Demo Mode: guided scenarios + interactive call simulator
 │   │   │   ├── location.py    Lagos gazetteer geocoding
 │   │   │   ├── notifications.py  Twilio SMS (Auth Token or API key) / simulated sender, templates
@@ -95,16 +102,16 @@ onecall/
 │   │   │   ├── emergency_twiml.py  Dial / Conference / Say TwiML builders
 │   │   │   └── emergency_connector.py  Twilio REST telephony client (calls.create / calls.update)
 │   │   ├── twilio_rest.py     Twilio REST client factory (API Key or Auth Token)
-│   │   └── api/               auth, provider, ops, caller, voice, relay, health routers
-│   ├── alembic/               migrations (initial schema + live connections/routing/knowledge)
-│   ├── tests/                 162 pytest tests (unit, integration, API, WebSocket, E2E)
+│   │   └── api/               auth, provider, ops, caller, voice, relay, sms, government, health routers
+│   ├── alembic/               migrations (initial schema + live connections/routing/knowledge + personal assistant)
+│   ├── tests/                 184 pytest tests (unit, integration, API, WebSocket, E2E)
 │   ├── Dockerfile
 │   ├── requirements.txt / requirements-dev.txt
 │   └── pytest.ini
 ├── frontend/
 │   └── src/
-│       ├── app/               / (landing), /track/[id], /provider, /ops
-│       ├── components/        CallerTracking, ProviderPortal, OpsDashboard, shared UI
+│       ├── app/               / (landing), /demo (Demo Mode console), /track/[id], /provider, /ops
+│       ├── components/        CallerTracking, DemoConsole, ProviderPortal, OpsDashboard, shared UI
 │       └── lib/               typed API client, hooks (polling, live WS, session), formatting
 ├── infrastructure/nginx/onecall.conf
 ├── docs/                      architecture, security, deployment, demo-script, testing, dev-log
@@ -135,7 +142,7 @@ with `Z`). Alembic migration `alembic/versions/*_initial_onecall_schema.py`.
 | Table | Purpose |
 | --- | --- |
 | `users` | Portal logins: `admin`, `operations`, `provider` (linked to `providers.id`) roles |
-| `callers` | Caller identity keyed by phone number |
+| `callers` | Caller identity keyed by phone number + personal-assistant memory (`saved_location_text`, `saved_lat`, `saved_lon`, `saved_location_updated_at`) |
 | `providers` | Business name, category, location (lat/lon), radius, verification status/label, account status, availability, rating, completed jobs, `is_demo` |
 | `provider_services` | Service type, stored price (minor units / kobo), currency, quote method, default ETA |
 | `service_requests` | Caller's request + recorded approval (`approval_status`, approved provider/amount/eta) |
@@ -147,7 +154,12 @@ with `Z`). Alembic migration `alembic/versions/*_initial_onecall_schema.py`.
 | `notifications` | Every SMS attempt with status (`sent` / `failed` / `simulated`) and provider message id |
 | `calls` | Twilio call session (`twilio_call_sid`, from/to, status, timestamps) |
 | `conversations` | JSON conversation state per call (flow, location, candidates, booking id, ...) |
-| `conversation_events` | Transcript + tool calls + system events per conversation |
+| `conversation_events` | Transcript + tool calls + system events per conversation (incl. `caller_sms` for texts sent during a call) |
+| `directory_contacts` | Business/support contacts for call routing (alias-scored lookup; demo entries flagged) |
+| `call_routes` | Directory call-routing attempts with mode (`transfer` / `bridge`), status and handoff data |
+| `knowledge_sources` | SMS information library: `seed` recipes + LLM-generated entries (`source="llm_agent"`), keyword scoring, spoken summary, SMS body |
+| `government_services` | Curated government service guides (driver's licence, passport, NIN, TIN, CAC): agency, aliases, documents, steps, fee/processing notes, official URL/phone, source note, active flag |
+| `sms_messages` | Inbound SMS from callers (`from_number`, `to_number`, `body`, `provider_message_sid`, `media_count`) linked to the caller's active non-demo call/conversation |
 | `audit_events` | Security-relevant audit trail (logins, availability, accept/decline, cancellations, verification) |
 
 `provider_service_areas` and `provider_availability` from the planning notes are folded into
@@ -269,6 +281,13 @@ caller text ──► record conversation event
 | `search_directory` | Find a business / customer-support line in the contact directory (e.g. "GTBank customer support") |
 | `route_call_to_contact` | Transfer or bridge the caller to a directory contact when call routing is live; simulated mode reads the stored number instead |
 | `send_information_sms` | Look up a stored library entry; if none matches, the LLM agent supplies generated `title`/`sms_body`/`summary`, which the backend validates, stores (`source="llm_agent"`) and SMSes. Returns truthful delivery status (`sent` / `simulated` / `failed`). |
+| `search_government_services` | Alias-scored lookup across the curated government guides from the caller's words ("I need a drivers license", "renew my passport", "register a business name"). Returns guides with disclaimer; never invents fees/documents. |
+| `get_government_service` | Load one full guide (documents, steps, fee note, processing note, official URL) and set it as the guide in context (`gov_service_id`). |
+| `send_government_checklist_sms` | Text the selected guide: documents, first steps and official portal URL, `<600` chars, labelled `[ONECALL guide] … Confirm details on the official portal.` Returns truthful delivery. |
+| `send_official_link_sms` | Text just `[ONECALL official link] <service> (<agency>) — <url>. Curated guide only; confirm details on the official portal.` |
+| `send_directions_sms` | Once the booking's provider has accepted, text the provider name/address plus a Google Maps **directions** link (from the booking/caller-saved origin) and a map pin. Before acceptance raises `no_provider_assigned` and sends nothing. |
+| `send_tracking_link_sms` | Text the booking's `/track/{booking_id}` tracking URL. |
+| `get_caller_messages` | Recent inbound SMS from the caller's number (body, received_at, `linked_to_this_call`, media_count) so the agent can read a long address/detail texted mid-call. |
 | `escalate_to_human` | Queue a human escalation event for the operations dashboard |
 
 ## 7. Voice integration (Twilio Conversation Relay)
@@ -371,21 +390,59 @@ next caller turn otherwise) the scripted emergency workflow calls `connect_emerg
   the agent reports it honestly (simulated/failed → reads the summary rather than claiming a text
   arrived). Demo Mode sessions use the demo sender, so they never actually send.
 
+### Personal assistant: government guides, SMS links and texts during a call
+
+- **Government service guides** (`services/government.py`, `government_services` table): seven
+  curated guides for Nigerian government services — new/renewal driver's licence (FRSC), new/renewal
+  passport (NIS), NIN (NIMC), TIN (FIRS/state), business name/company registration (CAC). Each guide
+  stores an agency, summary, documents checklist, steps, fee note (no hard-coded amounts — "confirm
+  on the official portal"), processing note, official URL and source note ("not an official
+  government feed"). Aliases are scored with word boundaries so "renew my passport" picks the
+  renewal guide and "I need a driver's licence" picks the new-licence guide. The agent calls
+  `search_government_services` → `get_government_service` → `send_government_checklist_sms` or
+  `send_official_link_sms`; every reply/SMS points to the official portal; no payment details are
+  requested. Public read-only API: `GET /api/government/services[/{id}]`.
+- **SMS directions and links** (`send_directions_sms`, `send_tracking_link_sms`): directions use
+  Google Maps URLs (`/maps/dir/?api=1&origin=…&destination=…` + `/maps/search/?api=1&query=…`) built
+  from the booking's location (falling back to the caller's saved location) and the provider's
+  coordinates; the SMS is bounded to 600 chars without truncating the URLs. Directions require the
+  provider to have accepted (`PROVIDER_ACCEPTED` or later); otherwise the tool returns
+  `no_provider_assigned` and the agent says so honestly. The tracking link comes from
+  `notifications.tracking_url(settings.web_base_url, booking_id)`.
+- **Inbound SMS during a call** (`services/inbound_sms.py`, `POST /twilio/sms`): Twilio Messaging
+  webhook, signature-validated like the voice webhooks. Stores `sms_messages` (idempotent on
+  `MessageSid`), creates the caller if new, links the SMS to the caller's most recent in-progress
+  **non-demo** call/conversation, and appends a `conversation_events` row with `role="caller_sms"`.
+  The LLM history maps `caller_sms` to a user message `[SMS the caller just sent to ONECALL] …`, and
+  `get_caller_messages` gives on-demand access for the scripted adapter and the LLM. The webhook
+  replies with TwiML `<Message>` confirming receipt ("…it's now part of your call. Tell the
+  assistant you've sent it."). SMS text is treated as untrusted data (prompt rule 16/17). Demo Mode
+  calls are never linked by the real webhook; guided scenarios use `allow_demo=True` internally and
+  the demo API has `POST /api/demo/sessions/{id}/text`.
+- **Personal-assistant memory**: `search_providers` saves the caller's last service location
+  (`callers.saved_location_*`); the scripted adapter reuses it for "same place" / "last location" /
+  "last time" phrases. The LLM sees the state and tool results and can capture the saved location
+  when asked. `_resolve_booking` falls back to the caller's most recent booking so "Any update on my
+  booking?" works on a later call.
+
 ### Demo Mode (`/demo`, `/api/demo/*`, `DEMO_MODE=true`)
 
 - **Synthetic calls**: `services/demo.py` creates a `Caller` with a fictional `+1 555 01xx` number, a
   `Call` with `direction="demo"`, `to_number="demo-mode"`, `twilio_call_sid="CA-demo-…"`, and a
   `Conversation` whose state carries `demo_mode: true`. Calls still appear in `/ops` (marked *Demo
   Mode* in the live-calls list) and every action writes the same `dispatch_events` / `audit_events`.
-- **Guided scenarios**: 8 declarative scenarios (list of `say` / `provider_accept` /
-  `provider_decline` steps). The runner feeds caller turns through the orchestrator and executes
-  provider actions through the real `dispatch.accept_offer` / `decline_offer` with the offer's real
-  provider id, returning the transcript and a public-safe summary (booking, offers, incident, route,
-  notifications, suppressed handoff).
+- **Guided scenarios**: 12 declarative scenarios (steps: `say`, `text` (caller texts ONECALL
+  mid-call via `allow_demo=True`), `provider_accept`, `provider_decline`). The runner feeds caller
+  turns through the orchestrator and executes provider actions through the real
+  `dispatch.accept_offer` / `decline_offer` with the offer's real provider id, returning the
+  transcript and a public-safe summary (booking, offers, incident, route, notifications,
+  `inbound_sms`, suppressed handoff). The four personal-assistant scenarios are *Renew my passport*,
+  *Driver's licence guide*, *Directions by SMS* and *Text a long address mid-call*.
 - **Interactive simulator**: `POST /api/demo/sessions` → `POST /messages` runs one caller turn
-  through the orchestrator; response includes the reply and updated summary. When the summary has a
-  `pending_offer`, the UI offers *Provider accepts* / *Provider declines*
-  (`POST /provider-action`). `POST /end` closes the synthetic call.
+  through the orchestrator; `POST /text` simulates the caller texting the ONECALL number (stored as
+  an inbound SMS linked to the demo call, never via Twilio); response includes the reply and updated
+  summary. When the summary has a `pending_offer`, the UI offers *Provider accepts* / *Provider
+  declines* (`POST /provider-action`). `POST /end` closes the synthetic call.
 - **Safety rails**: demo sessions use a dedicated orchestrator whose sender is `DemoModeSender`
   (records `simulated`, never touches real Twilio SMS even when configured); any `pending_handoff`
   produced by the agent (live emergency connect / directory call routing) is popped from state,
@@ -407,7 +464,7 @@ horizontal scaling would replace the hub with Redis pub/sub or PostgreSQL `LISTE
 | Route | Audience | Highlights |
 | --- | --- | --- |
 | `/` | Callers / judges | Value proposition, illustrative call flow, service catalogue with live demo-provider counts, trust rules, booking lookup, demo console CTA, portal links |
-| `/demo` | Callers / judges (Demo Mode) | Guided scenarios with one-click server-side runs, interactive phone-style call simulator with quick replies, provider accept/decline controls, live backend-state panel (booking, incident, notifications), link to tracking/ops |
+| `/demo` | Callers / judges (Demo Mode) | 12 guided scenarios with one-click server-side runs, interactive phone-style call simulator with quick replies and a **Text ONECALL** composer mode (simulated inbound SMS linked to the call), provider accept/decline controls, live backend-state panel (booking, incident, notifications, texts sent during the call), link to tracking/ops |
 | `/track/[id]` | Caller (capability URL from SMS) | Live status, ETA, provider, quote, event timeline, self-service cancel while eligible |
 | `/provider` | Providers | Login, profile + services, availability switch, incoming offers with live countdown, accept (ETA) / decline, active jobs with next-step status buttons, history |
 | `/ops` | Admin / operations | Overview stats, live & recent calls, dispatch activity, booking list + detail with offers/timeline/cancel, emergency incidents (simulated or live-connection state, acknowledge/close), provider directory with verification actions, **Directory tab** (call routes, contact directory, SMS knowledge library), audit trail |

@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     # Public HTTPS origin Twilio reaches (ngrok, VPS domain, ...). Used for
     # TwiML callback URLs and webhook signature validation.
     public_base_url: str = "http://localhost:8000"
+    # Optional browser-facing origin for links sent to callers (tracking page).
+    # Defaults to PUBLIC_BASE_URL when empty (same-origin nginx deployment).
+    frontend_base_url: str = ""
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     # --- Twilio Voice ------------------------------------------------------
@@ -123,6 +126,11 @@ class Settings(BaseSettings):
     @property
     def public_origin(self) -> str:
         return self.public_base_url.rstrip("/")
+
+    @property
+    def web_base_url(self) -> str:
+        """Origin used for caller-facing links (tracking page, map links)."""
+        return (self.frontend_base_url or self.public_base_url).rstrip("/")
 
     @property
     def public_host(self) -> str:

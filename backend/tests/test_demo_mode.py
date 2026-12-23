@@ -62,6 +62,10 @@ def test_scenario_catalogue(client):
         "multi_intent",
         "bank_routing",
         "recipe_sms",
+        "passport_renewal",
+        "drivers_licence",
+        "provider_directions",
+        "sms_address_while_on_call",
     ]
     assert all(item["title"] and item["blurb"] and item["tag"] for item in data["scenarios"])
     assert "no real phone call is placed" in data["notice"].lower()
@@ -201,6 +205,81 @@ def test_recipe_scenario_never_uses_the_real_sms_sender(settings):
         notification = data["summary"]["notifications"][0]
         assert notification["status"] == "simulated"
         assert "[ONECALL demo info] Jollof Rice" in notification["body"]
+
+
+def test_passport_renewal_scenario_gives_guide_and_prepares_checklist(client):
+    data = client.post("/api/demo/scenarios/passport_renewal/run").json()
+    joined = " ".join(entry["text"] for entry in data["transcript"])
+    assert "passport.immigration.gov.ng" in joined
+    assert "Nigeria Immigration Service" in joined
+    assert "official portal" in joined.lower()
+    notifications = data["summary"]["notifications"]
+    assert notifications
+    assert notifications[0]["status"] == "simulated"
+    assert "[ONECALL guide]" in notifications[0]["body"]
+    assert "passport.immigration.gov.ng" in notifications[0]["body"]
+
+
+def test_drivers_licence_scenario_sends_official_link(client):
+    data = client.post("/api/demo/scenarios/drivers_licence/run").json()
+    joined = " ".join(entry["text"] for entry in data["transcript"])
+    assert "nigeriadriverslicence.frsc.gov.ng" in joined
+    assert "Federal Road Safety Corps" in joined
+    notifications = data["summary"]["notifications"]
+    assert notifications and notifications[0]["status"] == "simulated"
+    assert "official link" in notifications[0]["body"].lower()
+
+
+def test_provider_directions_scenario_sends_maps_link(client):
+    data = client.post("/api/demo/scenarios/provider_directions/run").json()
+    joined = " ".join(entry["text"] for entry in data["transcript"])
+    assert "Lekki Motorcare (Demo)" in joined
+    assert "google.com/maps" in joined
+    booking = data["summary"]["booking"]
+    assert booking["status"] == "PROVIDER_ACCEPTED"
+    directions = [n for n in data["summary"]["notifications"] if "directions" in n["body"].lower()]
+    assert directions and directions[0]["status"] == "simulated"
+    assert "google.com/maps/dir" in directions[0]["body"]
+
+
+def test_sms_address_mid_call_scenario_uses_inbound_sms(client):
+    data = client.post("/api/demo/scenarios/sms_address_while_on_call/run").json()
+    joined = " ".join(entry["text"] for entry in data["transcript"])
+    assert "(texts ONECALL) 24 Herbert Macaulay Way, Yaba, Lagos" in joined
+    assert "got your text" in joined.lower()
+    assert "Yaba, Lagos" in joined
+    summary = data["summary"]
+    assert summary["inbound_sms"] and summary["inbound_sms"][0]["linked_to_call"] is True
+    booking = summary["booking"]
+    assert booking is not None
+    assert booking["status"] == "OFFERED_TO_PROVIDER"
+    assert "Yaba Pipeworks Plumbing (Demo)" in booking["provider"]["business_name"]
+
+
+def test_interactive_caller_text_endpoint_links_sms(client):
+    session_id = client.post("/api/demo/sessions").json()["session_id"]
+    r = client.post(
+        f"/api/demo/sessions/{session_id}/messages", json={"text": "I need an electrician."}
+    )
+    assert "Which area of Lagos" in r.json()["reply"]
+
+    text = client.post(
+        f"/api/demo/sessions/{session_id}/text",
+        json={"text": "12 Commercial Avenue, Yaba, Lagos"},
+    )
+    assert text.status_code == 200
+    body = text.json()
+    assert body["linked_to_call"] is True and body["call_id"] and body["conversation_id"]
+
+    r = client.post(
+        f"/api/demo/sessions/{session_id}/messages",
+        json={"text": "I've texted you my address."},
+    )
+    reply = r.json()["reply"]
+    assert "Got your text" in reply and "Yaba, Lagos" in reply
+    assert "Yaba Volt Electric (Demo)" in reply
+    assert r.json()["summary"]["inbound_sms"][0]["body"] == "12 Commercial Avenue, Yaba, Lagos"
+    assert client.post(f"/api/demo/sessions/{session_id}/text", json={"text": "  "}).status_code == 422
 
 
 def test_interactive_session_full_provider_flow(client, ctx):

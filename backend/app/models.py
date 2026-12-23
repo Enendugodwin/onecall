@@ -78,6 +78,11 @@ class Caller(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     phone: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
     name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    # Personal-assistant memory: the last location the caller used for a service.
+    saved_location_text: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    saved_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    saved_lon: Mapped[float | None] = mapped_column(Float, nullable=True)
+    saved_location_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -338,6 +343,35 @@ class CallRoute(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class GovernmentService(Base):
+    """A curated guide to a Nigerian government service (not an official feed).
+
+    Used for "I need a driver's licence", "I need to renew my passport" and
+    similar inquiries. Fees/documents come only from this stored record and are
+    always framed as needing confirmation on the official portal.
+    """
+
+    __tablename__ = "government_services"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    slug: Mapped[str] = mapped_column(String(80), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    agency: Mapped[str] = mapped_column(String(160), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), default="general")
+    aliases: Mapped[list] = mapped_column(JSON, default=list)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    documents: Mapped[list] = mapped_column(JSON, default=list)
+    steps: Mapped[list] = mapped_column(JSON, default=list)
+    fee_note: Mapped[str] = mapped_column(Text, default="")
+    processing_note: Mapped[str] = mapped_column(Text, default="")
+    official_url: Mapped[str] = mapped_column(String(240), default="")
+    official_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    source_note: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class KnowledgeSource(Base):
     """Verified/demo information ONECALL can read or send to the caller by SMS."""
 
@@ -409,6 +443,26 @@ class ConversationEvent(Base):
     role: Mapped[str] = mapped_column(String(16), nullable=False)  # caller | agent | system | tool
     text: Mapped[str] = mapped_column(Text, default="")
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class SmsMessage(Base):
+    """An inbound SMS sent by a caller to the ONECALL number.
+
+    Linked to the caller's active call/conversation when one exists so the
+    agent can use large information the caller texts during the call.
+    """
+
+    __tablename__ = "sms_messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    from_number: Mapped[str] = mapped_column(String(40), index=True, default="")
+    to_number: Mapped[str] = mapped_column(String(40), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    provider_message_sid: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    call_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    media_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 

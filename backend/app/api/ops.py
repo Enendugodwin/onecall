@@ -25,12 +25,13 @@ from ..models import (
     DirectoryContact,
     DispatchEvent,
     EmergencyIncident,
+    GovernmentService,
     KnowledgeSource,
     Provider,
     ProviderOffer,
     User,
 )
-from ..services import call_routing, dispatch, emergency, knowledge
+from ..services import call_routing, dispatch, emergency, government, inbound_sms, knowledge
 from ..services.audit import record_audit
 from ..services.dispatch import DispatchError
 from ..services.providers import provider_to_dict
@@ -400,6 +401,24 @@ def list_routes(
 def list_knowledge(db: Session = Depends(get_db), user: User = Depends(_ops)):
     entries = db.execute(select(KnowledgeSource).order_by(KnowledgeSource.title.asc())).scalars().all()
     return {"entries": [knowledge.serialize_knowledge(e) for e in entries]}
+
+
+@router.get("/government")
+def list_government_guides(db: Session = Depends(get_db), user: User = Depends(_ops)):
+    services = government.list_services(db, active_only=False)
+    return {
+        "services": [government.serialize_service(service) for service in services],
+        "disclaimer": government.GOVERNMENT_DISCLAIMER,
+    }
+
+
+@router.get("/sms")
+def list_inbound_sms(
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: User = Depends(_ops),
+):
+    return {"messages": inbound_sms.list_recent_sms(db, limit=limit)}
 
 
 def _mask(phone: str) -> str:

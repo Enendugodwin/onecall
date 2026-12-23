@@ -58,14 +58,13 @@ const STEPS = [
   },
 ];
 
-const ROADMAP = [
-  "Healthcare",
-  "Legal assistance",
-  "Utilities",
-  "Education & scholarships",
-  "Delivery & logistics",
-  "Financial assistance",
-  "Community support",
+const CAPABILITIES = [
+  "Government guides: FRSC, NIS, NIMC, FIRS, CAC",
+  "SMS checklists & official links",
+  "SMS directions & tracking links",
+  "Text details during a call",
+  "Call routing to directory contacts",
+  "Recipes & practical info by SMS",
 ];
 
 export default function HomePage() {
@@ -107,9 +106,11 @@ export default function HomePage() {
             </h1>
 
             <p className="max-w-xl text-base leading-relaxed text-mist-300 sm:text-lg">
-              ONECALL is a voice-powered service dispatcher, not another phone chatbot. Describe what
-              you need, approve the quote, and ONECALL sends the job to a local provider — then
-              confirms only when they accept.
+              ONECALL is your always-available personal assistant on one number — book mechanics,
+              towing, electricians and plumbers, get plain-language guides for government services
+              like a driver&apos;s licence, passport, NIN, TIN or business registration, and have
+              checklists, official links, directions and recipes texted to you. It confirms a booking
+              only when the provider accepts, and you can text it details while you&apos;re on the call.
             </p>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -280,17 +281,20 @@ export default function HomePage() {
             <div className="max-w-2xl space-y-2">
               <p className="eyebrow">One number, many needs</p>
               <h2 className="text-xl font-semibold tracking-tight text-mist-50 sm:text-2xl">
-                The same interface handles different requests in one conversation.
+                One call can book a plumber, explain a passport renewal and receive a long address by text.
               </h2>
               <p className="muted">
-                Ask for an electrician and a clinic in the same call — ONECALL keeps the context and
-                handles both. It can also reroute your call to a business&apos;s customer-support line in
-                its contact directory, or text you the recipe and ingredients you asked for. New
-                categories plug into the same orchestrator, tools and dispatch engine.
+                Ask how to renew your passport or get a driver&apos;s licence and ONECALL reads the
+                curated guide, then texts the checklist and the official portal link. After a provider
+                accepts, it can text you Google Maps directions or the booking&apos;s tracking link. Too
+                long to say an address out loud? Text it to ONECALL during the call — the assistant
+                reads the SMS from your call and searches providers there. It can also reroute your
+                call to a business&apos;s customer-support line in its contact directory, or text you a
+                recipe.
               </p>
             </div>
-            <ul className="flex max-w-md flex-wrap gap-2" aria-label="Roadmap categories">
-              {ROADMAP.map((item) => (
+            <ul className="flex max-w-md flex-wrap gap-2" aria-label="Personal-assistant capabilities">
+              {CAPABILITIES.map((item) => (
                 <li key={item} className="chip">
                   {item}
                 </li>

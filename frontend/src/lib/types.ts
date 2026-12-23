@@ -293,6 +293,18 @@ export interface DemoNotification {
   created_at: string;
 }
 
+export interface DemoInboundSms {
+  id: string;
+  from_number: string;
+  to_number: string;
+  body: string;
+  call_id: string | null;
+  conversation_id: string | null;
+  linked_to_call: boolean;
+  media_count: number;
+  received_at: string;
+}
+
 export interface DemoSummary {
   demo: boolean;
   flow: string | null;
@@ -302,6 +314,7 @@ export interface DemoSummary {
   pending_offer: DemoPendingOffer | null;
   route: CallRouteDto | null;
   notifications: DemoNotification[];
+  inbound_sms: DemoInboundSms[];
   suppressed_handoff: { kind?: string; mode?: string } | null;
 }
 

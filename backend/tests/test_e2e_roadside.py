@@ -173,7 +173,7 @@ def test_complete_roadside_booking_end_to_end(client, ctx):
         assert "booking_completed" in event_types
 
     # --- 10. After hang-up: call closed, notifications recorded, job count --
-    deadline = time.time() + 3
+    deadline = time.time() + 10
     call = None
     while time.time() < deadline:
         with ctx.session() as db:

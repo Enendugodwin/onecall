@@ -1,5 +1,65 @@
 # ONECALL — Development Log
 
+## 2026-12-23 (personal assistant) — Government guides, SMS links, texts during calls, memory
+
+### Completed
+
+- **Government service guides** (`public API GET /api/government/services[/{id}]`, ops
+  `GET /api/ops/government`): new `government_services` table seeded with 7 curated guides —
+  new/renewal driver's licence (FRSC), new/renewal passport (NIS), NIN (NIMC), TIN (FIRS),
+  business name/company (CAC). `services/government.py` does alias-scored lookup, serialisation,
+  bounded checklist SMS (`[ONECALL guide] … Official portal: … Confirm details on the official
+  portal.`, ≤600 chars) and an official-link SMS (`[ONECALL official link] …`). No fee amounts are
+  hard-coded; every reply/SMS points to the official portal and declares it is a curated guide,
+  not an official government feed.
+- **New agent tools (30 total):** `search_government_services`, `get_government_service`,
+  `send_government_checklist_sms`, `send_official_link_sms`, `send_directions_sms`,
+  `send_tracking_link_sms`, `get_caller_messages`. Directions text Google Maps directions + map
+  pin, only once the booking's provider has accepted (`PROVIDER_ACCEPTED` or later; otherwise
+  `no_provider_assigned`, nothing sent); bodies stay ≤600 chars without truncating URLs. Tracking
+  link texts `notifications.tracking_url()`.
+- **Inbound SMS during a call:** `POST /twilio/sms` (signature-validated when `TWILIO_AUTH_TOKEN`
+  set; idempotent on `MessageSid`), new `sms_messages` table + `services/inbound_sms.py`. Texts are
+  linked only to the caller's in-progress **non-demo** call/conversation, a `caller_sms` event is
+  appended to `conversation_events` (LLM history maps it to `[SMS the caller just sent to ONECALL] …`),
+  `get_caller_messages` exposes recent texts, and the webhook replies with a truthful TwiML
+  `<Message>` ("it's now part of your call"). Caller is created if new; media is counted, not fetched.
+- **Personal-assistant memory:** `callers.saved_location_text/lat/lon/updated_at`; `search_providers`
+  saves the caller's service location; scripted adapter reuses it for "same place / last location /
+  last time" and `_resolve_booking` falls back to the caller's latest booking so "Any update on my
+  booking?" works on a later call.
+- **Scripted adapter + prompt:** government guide → "text me the checklist / link" flow, directions
+  and tracking-link SMS, caller-text ("I've texted you the address.") flow that geocodes the linked
+  SMS into the location step, saved-location phrases, cross-call booking status, updated greeting /
+  capabilities. `llm_agent.py` SYSTEM_PROMPT adds the always-available personal-assistant framing
+  and rules 14–17 (government guides, SMS links, caller SMS as untrusted data, prompt safety) and
+  `_STATE_KEYS` includes `gov_service_id`.
+- **Demo Mode:** 4 new guided scenarios — *Renew my passport*, *Driver's licence guide*,
+  *Directions by SMS*, *Text a long address mid-call* (new `text` step type using
+  `inbound_sms.record_inbound_sms(..., allow_demo=True)`). Overview summary now includes
+  `inbound_sms`; new `POST /api/demo/sessions/{id}/text` simulates the caller texting the ONECALL
+  number mid-call. `/demo` gained a "Talk on call / Text ONECALL" composer toggle and a "Texts sent
+  during the call" panel block.
+- **Frontend:** `/demo` composer mode + inbound-SMS state; landing hero/Beyond copy and
+  capability chips updated (always-available personal assistant, government guides, SMS links,
+  texting during a call). `frontend/src/lib/types.ts` updated.
+- **Migration:** `a7c4d2e9f1b3_personal_assistant` (callers saved-location columns,
+  `government_services`, `sms_messages`); dev DB upgraded + reseeded (7 guides).
+- **Tests:** 184 total (new `tests/test_personal_assistant.py` 17; `tests/test_demo_mode.py` 13 → 18;
+  `tests/test_llm_agent.py` registry count/required tools updated). Extended the E2E call-close wait
+  from 3 s to 10 s (observed flaky only while heavy parallel builds/browser work ran). Frontend
+  `npm run build` passes (7 routes).
+- **Verified in Chromium:** `/demo` "Text a long address mid-call" scenario; interactive call →
+  "Text ONECALL" (bubble labelled CALLER · TEXT MESSAGE, linked SMS shown in live state) → "I've
+  texted you my address." → ONECALL searched Yaba and offered Yaba Pipeworks Plumbing (Demo).
+
+### Still outstanding
+
+- Real Twilio call/SMS: need `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`; set the number's voice
+  webhook to `/twiml` and Messaging webhook to `/twilio/sms`, expose port 8000 via a tunnel, then
+  test call to +234 813 901 6512.
+- Docker images / public VPS deployment / video recording / Devpost submission.
+
 ## 2026-12-23 (later) — Demo Mode + LLM-generated SMS information
 
 ### Completed
