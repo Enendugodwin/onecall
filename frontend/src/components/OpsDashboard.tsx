@@ -8,7 +8,17 @@ import { LoginForm } from "@/components/LoginForm";
 import { ServiceIcon } from "@/components/ServiceIcon";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Timeline } from "@/components/Timeline";
-import { AlertIcon, LogOutIcon, PhoneIcon, RefreshIcon, ShieldIcon, UsersIcon } from "@/components/icons";
+import {
+  ActivityIcon,
+  AlertIcon,
+  BookIcon,
+  HomeIcon,
+  LogOutIcon,
+  PhoneIcon,
+  RefreshIcon,
+  ShieldIcon,
+  UsersIcon,
+} from "@/components/icons";
 import { api } from "@/lib/api";
 import { cap, formatDateTime, formatTime, humanizeEvent, money, timeAgo, titleCase } from "@/lib/format";
 import { useLiveEvents, usePolling, useStoredSession } from "@/lib/hooks";
@@ -17,16 +27,19 @@ import type {
   AuditDto,
   BookingDto,
   CallDto,
+  CallRouteDto,
+  DirectoryContactDto,
   DispatchEventDto,
   HealthInfo,
   IncidentDto,
+  KnowledgeEntryDto,
   OfferDto,
   OverviewDto,
   ProviderDto,
   UserInfo,
 } from "@/lib/types";
 
-type Tab = "overview" | "dispatch" | "emergencies" | "providers" | "audit";
+type Tab = "overview" | "dispatch" | "emergencies" | "providers" | "directory" | "audit";
 
 interface OpsSnapshot {
   overview: OverviewDto;
@@ -36,20 +49,27 @@ interface OpsSnapshot {
   audit: AuditDto[];
   events: DispatchEventDto[];
   calls: CallDto[];
+  directory: DirectoryContactDto[];
+  routes: CallRouteDto[];
+  knowledge: KnowledgeEntryDto[];
   health: HealthInfo | null;
 }
 
 async function loadSnapshot(token: string): Promise<OpsSnapshot> {
-  const [overview, bookings, incidents, providers, audit, events, calls, health] = await Promise.all([
-    api<OverviewDto>("/api/ops/overview", { token }),
-    api<{ bookings: BookingDto[] }>("/api/ops/bookings?limit=100", { token }),
-    api<{ incidents: IncidentDto[] }>("/api/ops/incidents?limit=100", { token }),
-    api<{ providers: ProviderDto[] }>("/api/ops/providers", { token }),
-    api<{ events: AuditDto[] }>("/api/ops/audit?limit=100", { token }),
-    api<{ events: DispatchEventDto[] }>("/api/ops/events?limit=100", { token }),
-    api<{ calls: CallDto[] }>("/api/ops/calls?limit=50", { token }),
-    api<HealthInfo>("/api/health").catch(() => null),
-  ]);
+  const [overview, bookings, incidents, providers, audit, events, calls, directory, routes, knowledge, health] =
+    await Promise.all([
+      api<OverviewDto>("/api/ops/overview", { token }),
+      api<{ bookings: BookingDto[] }>("/api/ops/bookings?limit=100", { token }),
+      api<{ incidents: IncidentDto[] }>("/api/ops/incidents?limit=100", { token }),
+      api<{ providers: ProviderDto[] }>("/api/ops/providers", { token }),
+      api<{ events: AuditDto[] }>("/api/ops/audit?limit=100", { token }),
+      api<{ events: DispatchEventDto[] }>("/api/ops/events?limit=100", { token }),
+      api<{ calls: CallDto[] }>("/api/ops/calls?limit=50", { token }),
+      api<{ contacts: DirectoryContactDto[] }>("/api/ops/directory", { token }),
+      api<{ routes: CallRouteDto[] }>("/api/ops/routes?limit=100", { token }),
+      api<{ entries: KnowledgeEntryDto[] }>("/api/ops/knowledge", { token }),
+      api<HealthInfo>("/api/health").catch(() => null),
+    ]);
   return {
     overview,
     bookings: bookings.bookings,
@@ -58,6 +78,9 @@ async function loadSnapshot(token: string): Promise<OpsSnapshot> {
     audit: audit.events,
     events: events.events,
     calls: calls.calls,
+    directory: directory.contacts,
+    routes: routes.routes,
+    knowledge: knowledge.entries,
     health,
   };
 }
@@ -115,9 +138,12 @@ export function OpsDashboard() {
 function OpsFrame({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
+      <header className="tw-topbar">
         <div className="container-page flex h-16 items-center justify-between gap-4">
-          <Brand />
+          <div className="flex items-center gap-3">
+            <Brand />
+            <span className="chip hidden sm:inline-flex">Operations console</span>
+          </div>
           <div className="flex items-center gap-2">
             <Link href="/" className="btn-ghost btn-sm">
               Home
@@ -131,6 +157,32 @@ function OpsFrame({ children }: { children: ReactNode }) {
       <main className="container-page flex flex-1 items-start justify-center py-14 sm:py-20">{children}</main>
     </div>
   );
+}
+
+const TAB_META: Record<Tab, { title: string; blurb: string }> = {
+  overview: { title: "Overview", blurb: "Live pulse of calls, bookings, offers and incidents across ONECALL." },
+  dispatch: { title: "Dispatch", blurb: "Every service request, its provider offers and the immutable dispatch timeline." },
+  emergencies: { title: "Emergencies", blurb: "High-priority incidents, guidance given and live-connection status." },
+  providers: { title: "Providers", blurb: "Demo provider directory, verification state and availability." },
+  directory: { title: "Directory", blurb: "Call routing history, contact directory and the SMS information library." },
+  audit: { title: "Audit", blurb: "Who did what, when — logins, approvals, cancellations and configuration changes." },
+};
+
+function RailIcon({ id }: { id: Tab }) {
+  switch (id) {
+    case "overview":
+      return <ActivityIcon className="h-5 w-5" />;
+    case "dispatch":
+      return <PhoneIcon className="h-5 w-5" />;
+    case "emergencies":
+      return <AlertIcon className="h-5 w-5" />;
+    case "providers":
+      return <UsersIcon className="h-5 w-5" />;
+    case "directory":
+      return <BookIcon className="h-5 w-5" />;
+    default:
+      return <ShieldIcon className="h-5 w-5" />;
+  }
 }
 
 function OpsWorkspace({
@@ -204,33 +256,24 @@ function OpsWorkspace({
     { id: "dispatch", label: "Dispatch", badge: overview?.active_bookings },
     { id: "emergencies", label: "Emergencies", badge: openIncidents },
     { id: "providers", label: "Providers" },
+    { id: "directory", label: "Directory" },
     { id: "audit", label: "Audit" },
   ];
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-ink-950/85 backdrop-blur-xl">
-        <div className="container-page flex h-16 items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-4">
-            <Brand />
-            <span className="hidden h-6 w-px bg-white/10 sm:block" aria-hidden="true" />
-            <span className="hidden truncate text-sm font-medium text-mist-300 md:block">Operations dashboard</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden items-center gap-1.5 text-xs text-mist-400 sm:flex">
-              <span className={`h-2 w-2 rounded-full ${live ? "animate-dot bg-signal-400" : "bg-mist-500"}`} aria-hidden="true" />
-              {live ? "Live" : "Polling"}
-            </span>
-            <span className="hidden max-w-[220px] truncate text-xs text-mist-400 md:block">
-              {session.user.email} · {session.user.role}
-            </span>
-            <button className="btn-ghost btn-sm" onClick={onSignOut} type="button">
-              <LogOutIcon className="h-4 w-4" />
-              Sign out
-            </button>
-          </div>
-        </div>
-        <div className="container-page flex gap-1 overflow-x-auto pb-2" role="tablist" aria-label="Dashboard sections">
+    <div className="flex min-h-screen">
+      {/* Twilio-Console-style slim icon rail */}
+      <aside className="tw-rail" aria-label="Console navigation">
+        <Link
+          href="/"
+          aria-label="ONECALL home"
+          className="mb-5 grid h-10 w-10 place-items-center rounded-full bg-[#f22f46] text-[#ffffff] shadow-[0_8px_18px_-8px_rgba(242,47,70,0.65)]"
+        >
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 16.5v2.8a1.8 1.8 0 0 1-2 1.8 18 18 0 0 1-7.8-2.8 17.6 17.6 0 0 1-5.4-5.4A18 18 0 0 1 3 5a1.8 1.8 0 0 1 1.8-2h2.8a1.8 1.8 0 0 1 1.8 1.6c.1.9.3 1.7.6 2.5a1.8 1.8 0 0 1-.4 1.9L8.6 10a14.4 14.4 0 0 0 5.4 5.4l1-1a1.8 1.8 0 0 1 1.9-.4c.8.3 1.6.5 2.5.6a1.8 1.8 0 0 1 1.6 1.9z" />
+          </svg>
+        </Link>
+        <div role="tablist" aria-label="Dashboard sections" aria-orientation="vertical" className="flex flex-col items-center gap-1.5">
           {tabs.map((item) => {
             const active = tab === item.id;
             return (
@@ -239,29 +282,96 @@ function OpsWorkspace({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-label={item.label}
+                title={item.label}
                 onClick={() => setTab(item.id)}
-                className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-                  active ? "bg-signal-400/15 text-signal-200" : "text-mist-400 hover:bg-white/[0.04] hover:text-mist-100"
-                }`}
+                className="tw-rail-btn"
               >
-                {item.label}
+                <RailIcon id={item.id} />
                 {item.badge ? (
-                  <span
-                    className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                      item.id === "emergencies" ? "bg-alert-500/20 text-alert-300" : "bg-white/10 text-mist-300"
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
+                  <span className={`tw-rail-badge ${item.id === "emergencies" ? "" : "!bg-[#2563eb]"}`}>{item.badge}</span>
                 ) : null}
               </button>
             );
           })}
         </div>
-      </header>
+        <div className="mt-auto flex flex-col items-center gap-1.5">
+          <Link href="/provider" className="tw-rail-btn" aria-label="Provider portal" title="Provider portal">
+            <UsersIcon className="h-5 w-5" />
+          </Link>
+          <Link href="/" className="tw-rail-btn" aria-label="ONECALL home page" title="ONECALL home">
+            <HomeIcon className="h-5 w-5" />
+          </Link>
+        </div>
+      </aside>
 
-      <main className="container-page flex-1 space-y-6 py-7">
-        {actionError ? (
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="tw-topbar">
+          <div className="flex h-16 items-center justify-between gap-4 px-5 sm:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="md:hidden">
+                <Brand withTagline={false} />
+              </span>
+              <div className="hidden min-w-0 items-center gap-2.5 md:flex">
+                <span className="text-sm font-semibold text-mist-50">ONECALL Operations</span>
+                <span className="chip">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${live ? "animate-dot bg-signal-400" : "bg-mist-500"}`}
+                    aria-hidden="true"
+                  />
+                  {live ? "Live" : "Polling"}
+                </span>
+                <span className="hidden truncate text-xs text-mist-500 lg:block">
+                  {session.user.email} · {session.user.role}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button className="btn-ghost btn-sm" onClick={onSignOut} type="button">
+                <LogOutIcon className="h-4 w-4" />
+                Sign out
+              </button>
+            </div>
+          </div>
+          {/* Compact tab strip for small screens; the icon rail replaces it on md+. */}
+          <div className="flex gap-1 overflow-x-auto px-5 pb-2 md:hidden" role="tablist" aria-label="Dashboard sections (compact)">
+            {tabs.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(item.id)}
+                  className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
+                    active ? "bg-signal-400/10 text-signal-200" : "text-mist-400 hover:bg-ink-850 hover:text-mist-100"
+                  }`}
+                >
+                  {item.label}
+                  {item.badge ? (
+                    <span
+                      className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                        item.id === "emergencies" ? "bg-alert-500/15 text-alert-300" : "bg-ink-850 text-mist-300"
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+
+        <main className="w-full max-w-[1320px] flex-1 space-y-6 px-5 py-7 sm:px-8 lg:px-10">
+          <div className="animate-rise space-y-1.5">
+            <p className="eyebrow">Operations console</p>
+            <h1 className="tw-title">{TAB_META[tab].title}</h1>
+            <p className="muted max-w-2xl">{TAB_META[tab].blurb}</p>
+          </div>
+
+          {actionError ? (
           <p role="alert" className="rounded-xl border border-alert-400/40 bg-alert-500/10 px-4 py-3 text-sm text-alert-300">
             {actionError}
           </p>
@@ -310,6 +420,7 @@ function OpsWorkspace({
             {tab === "emergencies" ? (
               <EmergenciesTab
                 incidents={data.incidents}
+                health={data.health}
                 busyKey={busyKey}
                 onAcknowledge={(incident) =>
                   void runAction(`ack-${incident.id}`, () =>
@@ -342,15 +453,24 @@ function OpsWorkspace({
                 }
               />
             ) : null}
+            {tab === "directory" ? (
+              <DirectoryTab
+                contacts={data.directory}
+                routes={data.routes}
+                knowledge={data.knowledge}
+              />
+            ) : null}
             {tab === "audit" ? <AuditTab audit={data.audit} /> : null}
           </>
         ) : null}
 
-        <p className="text-xs leading-relaxed text-mist-500">
-          Live data from the ONECALL backend (polling every 5 seconds, plus WebSocket push). Emergency
-          escalation in this demo is simulated. Providers, prices and ETAs are demonstration data.
-        </p>
-      </main>
+          <p className="text-xs leading-relaxed text-mist-500">
+            Live data from the ONECALL backend (polling every 5 seconds, plus WebSocket push). Emergency
+            escalation is simulated unless a live emergency destination is configured. Providers,
+            prices, ETAs, directory numbers and recipes in this environment are demonstration data.
+          </p>
+        </main>
+      </div>
     </div>
   );
 }
@@ -473,6 +593,7 @@ function OverviewTab({ data }: { data: OpsSnapshot }) {
             Twilio signatures: {health.signature_validation ? "validated" : "not validated (dev)"}
           </span>
           <span className="chip">Emergency mode: {health.emergency_mode}</span>
+          <span className="chip">Call routing: {health.call_routing_mode}</span>
         </div>
       ) : null}
     </div>
@@ -500,10 +621,10 @@ function StatCard({
           : "border-white/10";
   const valueClass = tone === "alert" ? "text-alert-300" : tone === "warn" ? "text-warn-300" : "text-mist-50";
   return (
-    <div className={`rounded-2xl border bg-ink-900/75 p-4 backdrop-blur ${toneClass}`}>
-      <p className="text-[11px] font-medium uppercase tracking-wider text-mist-500">{label}</p>
-      <p className={`tabular mt-2 text-2xl font-semibold tracking-tight ${valueClass}`}>{value}</p>
-      {hint ? <p className="mt-1 text-xs text-mist-500">{hint}</p> : null}
+    <div className={`rounded-2xl border bg-ink-900 p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] ${toneClass}`}>
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-mist-500">{label}</p>
+      <p className={`tabular mt-2 text-[28px] font-bold leading-none tracking-tight ${valueClass}`}>{value}</p>
+      {hint ? <p className="mt-2 text-xs text-mist-500">{hint}</p> : null}
     </div>
   );
 }
@@ -686,25 +807,42 @@ function Field({ label, value, mono = false }: { label: string; value: string; m
 /* ------------------------------------------------------------------ */
 function EmergenciesTab({
   incidents,
+  health,
   busyKey,
   onAcknowledge,
   onClose,
 }: {
   incidents: IncidentDto[];
+  health: HealthInfo | null;
   busyKey: string | null;
   onAcknowledge: (incident: IncidentDto) => void;
   onClose: (incident: IncidentDto) => void;
 }) {
+  const liveMode = Boolean(health && health.emergency_connect_mode !== "simulated");
+  const liveLabel = health?.emergency_destination_label || "the configured emergency destination";
+  const liveMethod = health?.emergency_connect_mode === "bridge" ? "callback bridge" : "call transfer";
   return (
     <div className="space-y-5">
-      <div className="flex items-start gap-3 rounded-2xl border border-alert-400/30 bg-alert-500/[0.07] px-4 py-3.5 text-sm leading-relaxed text-alert-200">
-        <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
-        <p>
-          <strong className="font-semibold">Simulated escalation only.</strong> ONECALL has not contacted
-          any emergency service. Callers are advised to dial 112. Operators use this view to acknowledge
-          and track incidents in the demo.
-        </p>
-      </div>
+      {liveMode ? (
+        <div className="flex items-start gap-3 rounded-2xl border border-alert-400/40 bg-alert-500/[0.09] px-4 py-3.5 text-sm leading-relaxed text-alert-200">
+          <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+          <p>
+            <strong className="font-semibold">Live emergency connection is enabled ({liveMethod}).</strong>{" "}
+            For new emergency calls ONECALL can {health?.emergency_connect_mode === "bridge" ? "call" : "reroute the caller's call to"}{" "}
+            {liveLabel} through Twilio, and the incident below records the real call status. Existing
+            simulated incidents remain labelled as simulated.
+          </p>
+        </div>
+      ) : (
+        <div className="flex items-start gap-3 rounded-2xl border border-alert-400/30 bg-alert-500/[0.07] px-4 py-3.5 text-sm leading-relaxed text-alert-200">
+          <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+          <p>
+            <strong className="font-semibold">Simulated escalation only.</strong> ONECALL has not contacted
+            any emergency service. Callers are advised to dial 112. Operators use this view to acknowledge
+            and track incidents in the demo.
+          </p>
+        </div>
+      )}
 
       {incidents.length === 0 ? (
         <div className="card card-pad">
@@ -737,7 +875,13 @@ function EmergenciesTab({
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={incident.status} label={titleCase(incident.status)} />
-                    <span className="chip border-alert-400/40 bg-alert-500/10 text-alert-300">
+                    <span
+                      className={`chip ${
+                        incident.simulated
+                          ? "border-alert-400/40 bg-alert-500/10 text-alert-300"
+                          : "border-alert-400/60 bg-alert-500/20 text-alert-100"
+                      }`}
+                    >
                       {incident.simulation_label}
                     </span>
                   </div>
@@ -758,6 +902,15 @@ function EmergenciesTab({
                     }
                   />
                 </dl>
+
+                {!incident.simulated ? (
+                  <div className="rounded-xl border border-alert-400/25 bg-alert-500/[0.06] px-4 py-3 text-xs leading-relaxed text-mist-300">
+                    <span className="font-semibold text-alert-200">{incident.connect_mode_label}</span> to{" "}
+                    <span className="font-mono">{incident.connect_destination_masked || "destination"}</span> —{" "}
+                    {incident.connect_status_label}
+                    {incident.connected_at ? ` · responder answered ${formatDateTime(incident.connected_at)}` : ""}
+                  </div>
+                ) : null}
 
                 {incident.guidance.length > 0 ? (
                   <div className="space-y-1.5">
@@ -945,6 +1098,157 @@ function ProvidersTab({
             </article>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Directory, call routing & SMS knowledge                              */
+/* ------------------------------------------------------------------ */
+function routeTone(status: string): string {
+  if (["completed", "connected"].includes(status)) return "border-signal-400/40 bg-signal-400/10 text-signal-200";
+  if (["requested", "dialing"].includes(status)) return "border-warn-400/35 bg-warn-400/10 text-warn-300";
+  if (["failed", "cancelled"].includes(status)) return "border-alert-400/40 bg-alert-500/10 text-alert-300";
+  return "border-white/10 bg-white/[0.04] text-mist-400";
+}
+
+function DirectoryTab({
+  contacts,
+  routes,
+  knowledge,
+}: {
+  contacts: DirectoryContactDto[];
+  routes: CallRouteDto[];
+  knowledge: KnowledgeEntryDto[];
+}) {
+  return (
+    <div className="space-y-5">
+      <section className="card overflow-hidden" aria-labelledby="routes-heading">
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+          <h2 id="routes-heading" className="text-sm font-semibold text-mist-100">
+            Call routing history
+          </h2>
+          <span className="text-xs text-mist-500">{routes.length} recent</span>
+        </div>
+        {routes.length === 0 ? (
+          <p className="muted card-pad">
+            No calls routed yet. When a caller asks ONECALL to be connected to a business in the
+            directory (for example &ldquo;I need to talk to GTBank customer support&rdquo;), the attempt
+            is recorded here with its transfer or bridge status.
+          </p>
+        ) : (
+          <ul className="max-h-[320px] divide-y divide-white/[0.06] overflow-y-auto">
+            {routes.map((route) => (
+              <li key={route.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-sm font-medium text-mist-100">{route.label}</p>
+                  <p className="text-xs text-mist-500">
+                    {route.caller_phone_masked || "unknown caller"} · destination{" "}
+                    <span className="font-mono">{route.destination_masked}</span> · {timeAgo(route.created_at)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="chip">{route.mode === "bridge" ? "Outbound bridge" : "Transfer"}</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold ${routeTone(
+                      route.status,
+                    )}`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+                    {route.status_label}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <section className="card overflow-hidden" aria-labelledby="directory-heading">
+          <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+            <h2 id="directory-heading" className="text-sm font-semibold text-mist-100">
+              Contact directory
+            </h2>
+            <span className="text-xs text-mist-500">{contacts.length} entries</span>
+          </div>
+          {contacts.length === 0 ? (
+            <p className="muted card-pad">No directory contacts configured.</p>
+          ) : (
+            <ul className="divide-y divide-white/[0.06]">
+              {contacts.map((contact) => (
+                <li key={contact.id} className="space-y-2 px-5 py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-mist-50">{contact.display_name}</p>
+                      <p className="text-xs text-mist-500">
+                        {contact.organization}
+                        {contact.department ? ` · ${contact.department}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {contact.is_demo ? (
+                        <span className="chip border-warn-400/30 text-warn-300">DEMO ENTRY</span>
+                      ) : null}
+                      <span
+                        className={`chip ${
+                          contact.active
+                            ? "border-signal-400/30 text-signal-200"
+                            : "border-white/10 text-mist-500"
+                        }`}
+                      >
+                        {contact.active ? "Active" : "Inactive"}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="font-mono text-xs text-mist-300">
+                    {contact.phone_numbers.length ? contact.phone_numbers.join(" · ") : "No number stored"}
+                  </p>
+                  {contact.description ? (
+                    <p className="text-xs leading-relaxed text-mist-500">{contact.description}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="border-t border-white/[0.07] px-5 py-3 text-[11px] leading-relaxed text-mist-500">
+            Demo entries use fictional placeholder numbers (+1 555 0100–0199 is a reserved range).
+            Update numbers through PATCH /api/ops/directory/&#123;id&#125; before enabling live routing.
+          </p>
+        </section>
+
+        <section className="card overflow-hidden" aria-labelledby="knowledge-heading">
+          <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+            <h2 id="knowledge-heading" className="text-sm font-semibold text-mist-100">
+              SMS information library
+            </h2>
+            <span className="text-xs text-mist-500">{knowledge.length} entries</span>
+          </div>
+          {knowledge.length === 0 ? (
+            <p className="muted card-pad">No information entries configured.</p>
+          ) : (
+            <ul className="max-h-[460px] divide-y divide-white/[0.06] overflow-y-auto">
+              {knowledge.map((entry) => (
+                <li key={entry.id} className="space-y-1.5 px-5 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-mist-50">{entry.title}</p>
+                    <div className="flex items-center gap-1.5">
+                      <span className="chip">{titleCase(entry.category)}</span>
+                      {entry.is_demo ? (
+                        <span className="chip border-warn-400/30 text-warn-300">DEMO CONTENT</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <p className="text-xs leading-relaxed text-mist-400">{entry.summary}</p>
+                  <p className="text-[11px] text-mist-500">
+                    Sent by SMS when a caller asks — e.g. keywords: {entry.keywords.slice(0, 4).join(", ")}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
     </div>
   );

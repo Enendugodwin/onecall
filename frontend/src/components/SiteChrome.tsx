@@ -3,10 +3,10 @@ import { Brand } from "./Brand";
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
+    <header className="tw-topbar">
       <div className="container-page flex h-16 items-center justify-between gap-4">
         <Brand />
-        <nav className="hidden items-center gap-7 text-sm text-mist-300 md:flex" aria-label="Primary">
+        <nav className="hidden items-center gap-7 text-sm font-medium text-mist-400 md:flex" aria-label="Primary">
           <a className="transition-colors hover:text-mist-50" href="/#how">
             How it works
           </a>

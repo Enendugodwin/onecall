@@ -49,7 +49,7 @@ export function CallerTracking({ bookingId }: { bookingId: string }) {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
+      <header className="tw-topbar">
         <div className="container-page flex h-16 items-center justify-between gap-4">
           <Brand />
           <Link href="/" className="btn-ghost btn-sm">

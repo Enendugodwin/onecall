@@ -110,6 +110,34 @@ service requests, so the bar is "minimise, protect, audit".
   allow-list, with credentials disabled (Bearer tokens only).
 - Containers run as non-root users; the frontend image does not ship dev dependencies.
 
+## 2a. Live connections, routing and SMS honesty
+
+- **Opt-in only.** `EMERGENCY_CONNECT_MODE` and `CALL_ROUTING_MODE` default to `simulated`; live modes
+  require Twilio REST credentials (Auth Token or API Key + secret), `TWILIO_PHONE_NUMBER`, and (for
+  emergency) validated E.164 destination numbers from operator configuration. `validate_for_environment`
+  logs a warning whenever live connection/routing is active or a requested live mode falls back.
+- **No number invention.** Only configured emergency destinations and stored directory contacts can be
+  dialled; the agent never accepts a number from the LLM/caller for routing. Directory changes are
+  `operations`/`admin` only, validated as E.164, and audited (`directory_contact_updated`).
+- **Token-protected callbacks.** `/twiml/responder`, `/voice/connect-status` and `/twiml/dial-action`
+  are protected by HMAC-SHA256 tokens derived from `JWT_SECRET` scoped to `(kind, entity id)` —
+  emergency tokens cannot open route endpoints and vice versa. `/twiml/dial-action` and
+  `/twiml/connect-action` additionally validate `X-Twilio-Signature` when the Auth Token is configured.
+- **Idempotent, terminal-safe state.** `connect_status` / `route.status` move
+  `requested → dialing → connected → completed | failed | cancelled`; terminal states are never
+  overwritten by late/duplicate Twilio callbacks. Every transition is an immutable `dispatch_events`
+  row. If an outbound bridge leg fails, the caller's leg is redirected to a 112 fallback message and a
+  ringing outbound leg is cancelled when the caller hangs up.
+- **Disclosure rules.** Simulated incidents keep the simulation notice and the `SIMULATED ESCALATION`
+  badge. Live incidents are labelled `LIVE CALL TRANSFER` / `LIVE CALLBACK BRIDGE` with the real call
+  status; the reply guard blocks "ambulance dispatched" style claims in both modes and the caller is
+  never told the responder answered until the status callback says so.
+- **SMS honesty.** `send_information_sms` only sends stored knowledge bodies (labelled `[ONECALL demo
+  info]` for demo entries, truncated to 600 chars) and returns the real delivery status; simulated or
+  failed sends are reported as not delivered (the agent reads the summary instead).
+- **Demo placeholders.** Seeded directory numbers live in the reserved fictional `+1 555 0100–0199`
+  range; recipes are demonstration content. Both are labelled in the UI and API.
+
 ## 3. Emergency honesty controls
 
 - Incidents carry `simulated=true` and a `SIMULATION LABEL` of **SIMULATED ESCALATION**.
@@ -136,6 +164,7 @@ service requests, so the bar is "minimise, protect, audit".
 | Provider verification | Demo seed data labelled `DEMO VERIFIED`; operator can verify/suspend | Real KYC/document checks, fraud detection for provider signups |
 | Abuse of voice line | Offer timeout; no per-caller limits yet | Caller-level throttling / blocklist, spend alerts on Twilio |
 | Database | Migrations via Alembic; PostGIS enabled in migration | Least-privilege DB user, encrypted backups, restore drills |
+| Live connections / call routing | Opt-in modes; default simulated; HMAC-token callbacks; E.164 validation; ops-only directory edits; audited | Only configure destinations you are authorised to call; monitor Twilio call spend; keep `TWILIO_AUTH_TOKEN` set so webhook signatures are validated (API keys alone cannot validate signatures); rotate any secret shared in chat |
 
 ## 5. Reporting
 

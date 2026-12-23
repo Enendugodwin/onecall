@@ -49,9 +49,16 @@ tell the truth about the status at every step.
   `/twiml` returns `<Connect><ConversationRelay url="wss://…/ws/relay">`. The WebSocket handler
   processes `setup`, accumulates partial `prompt`s, handles `interrupt` and `dtmf`, and streams
   sentence-level `text` tokens back. Twilio webhook and WebSocket signatures are validated with
-  `RequestValidator`.
+  `RequestValidator`. When a live connection is configured, the relay ends with a `handoffData`
+  message and Twilio's `<Connect action>` returns either `<Dial><Number>…` to reroute the caller's
+  call or a conference bridge while ONECALL calls the destination on the caller's behalf.
+- **Beyond bookings:** a verified **contact directory** lets callers say "I need to talk to GTBank
+  customer support" and be transferred/bridged to that line (or hear the stored number when routing
+  is simulated); an **SMS information library** texts recipes and ingredients ("I want to cook a
+  meal" → "Jollof rice") with honest delivered/simulated/failed reporting. Live emergency connection
+  (`transfer` or outbound `bridge`) is opt-in with hard safety defaults; the demo stays simulated.
 - **AI orchestration:** a central orchestrator runs deterministic emergency rules first, then either a
-  hosted OpenAI-compatible model with function calling (19 typed backend tools) or a clearly labelled
+  hosted OpenAI-compatible model with function calling (23 typed backend tools) or a clearly labelled
   deterministic telephone-dialogue adapter when no API key is configured. A post-generation guard
   blocks any claim that a provider accepted unless the database recorded it, and enforces the
   emergency simulation disclosure. LLM errors fall back to the adapter.
@@ -65,8 +72,9 @@ tell the truth about the status at every step.
   SQLite dev/tests.
 - **Stack:** Python 3.12, FastAPI, Pydantic, SQLAlchemy 2, Alembic; PostgreSQL + PostGIS; Next.js 16,
   React 19, TypeScript, Tailwind CSS 4; Twilio SMS; Docker Compose + Nginx.
-- **Testing:** 115 backend tests covering rules, provider search, state machine, dispatch/fallback,
-  scripted dialogue, emergency workflows, LLM tool calling with a fake client (including a
+- **Testing:** 145 backend tests covering rules, provider search, state machine, dispatch/fallback,
+  scripted dialogue, emergency workflows, live emergency transfer/bridge and directory routing
+  handoffs, SMS recipe delivery honesty, LLM tool calling with a fake client (including a
   misbehaving model that tries to skip approval), truth guard, signatures, RBAC/IDOR, notifications,
   the Conversation Relay WebSocket protocol, REST APIs, and a full end-to-end roadside booking.
 
@@ -95,7 +103,7 @@ tell the truth about the status at every step.
   confirmation.
 - The UI is a cohesive, responsive dark-navy product across landing, tracking, provider portal and
   operations dashboard, not a generic template.
-- 115 automated tests, including a misbehaving-LLM test proving approval cannot be bypassed.
+- 145 automated tests, including a misbehaving-LLM test proving approval cannot be bypassed.
 
 ## What we learned
 

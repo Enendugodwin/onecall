@@ -36,16 +36,17 @@ class SimulatedSender:
 class TwilioSender:
     mode = "twilio"
 
-    def __init__(self, account_sid: str, auth_token: str, from_number: str) -> None:
-        self.account_sid = account_sid
-        self.auth_token = auth_token
-        self.from_number = from_number
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self.from_number = settings.twilio_phone_number
 
     def send(self, to: str, body: str) -> tuple[str, str | None, str | None]:
         try:
-            from twilio.rest import Client
+            from .twilio_rest import build_twilio_rest_client
 
-            client = Client(self.account_sid, self.auth_token)
+            client = build_twilio_rest_client(self._settings)
+            if client is None:
+                return NotificationStatus.FAILED, None, "Twilio REST credentials are not configured"
             message = client.messages.create(
                 from_=self.from_number,
                 to=to,
@@ -59,11 +60,7 @@ class TwilioSender:
 
 def build_sender(settings: Settings) -> NotificationSender:
     if settings.notifications_mode == "twilio":
-        return TwilioSender(
-            settings.twilio_account_sid,
-            settings.twilio_auth_token,
-            settings.twilio_phone_number,
-        )
+        return TwilioSender(settings)
     return SimulatedSender()
 
 

@@ -31,7 +31,13 @@ def _health_payload(request: Request, db: Session) -> dict:
         "signature_validation": settings.signature_validation_active,
         "twilio_phone_configured": bool(settings.twilio_phone_number),
         "voice_number": settings.twilio_phone_number or None,
-        "emergency_mode": "simulated",
+        "emergency_mode": "simulated" if not settings.emergency_live else settings.resolved_emergency_connect_mode,
+        "emergency_connect_mode": settings.resolved_emergency_connect_mode,
+        "emergency_destination_label": (
+            settings.emergency_destination_label if settings.emergency_live else None
+        ),
+        "emergency_destinations_configured": len(settings.emergency_destinations),
+        "call_routing_mode": settings.resolved_call_routing_mode,
         "provider_search": "postgis" if ctx.engine.dialect.name == "postgresql" else "haversine-python",
     }
 

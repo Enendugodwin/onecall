@@ -10,6 +10,51 @@ from app.models import Call, Caller, Conversation, Provider, ProviderOffer, Book
 
 TEST_PASSWORD = "Test-Demo-Pass-1!"
 
+LIVE_TWILIO = {
+    "twilio_account_sid": "AC-live-test",
+    "twilio_auth_token": "twilio-live-test-token",
+    "twilio_phone_number": "+15550001111",
+    # Webhook signature checks are disabled in relay tests that are not about
+    # signatures; dedicated tests enable them explicitly.
+    "twilio_validate_signatures": False,
+}
+
+
+class FakeTelephony:
+    """In-memory stand-in for ``TwilioTelephonyClient``."""
+
+    def __init__(self) -> None:
+        self.created: list[dict] = []
+        self.updated: list[dict] = []
+        self.fail_create: str | None = None
+
+    def create_call(self, *, to, from_, url, status_callback, status_callback_events, timeout=25) -> str:
+        if self.fail_create:
+            raise RuntimeError(self.fail_create)
+        sid = f"CA-outbound-{len(self.created) + 1}"
+        self.created.append(
+            {
+                "to": to,
+                "from_": from_,
+                "url": url,
+                "status_callback": status_callback,
+                "status_callback_events": list(status_callback_events),
+                "timeout": timeout,
+                "sid": sid,
+            }
+        )
+        return sid
+
+    def update_call(self, call_sid: str, *, twiml=None, status=None) -> None:
+        self.updated.append({"call_sid": call_sid, "twiml": twiml, "status": status})
+
+
+def live_settings(settings, **overrides):
+    """Copy the test settings with fake Twilio credentials (live connections enabled)."""
+    base = dict(LIVE_TWILIO)
+    base.update(overrides)
+    return settings.model_copy(update=base)
+
 
 def start_call(ctx, phone: str = "+234-800-555-0100", call_sid: str | None = None) -> dict:
     call_sid = call_sid or f"CA-{uuid4().hex[:12]}"

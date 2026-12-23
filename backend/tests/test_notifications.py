@@ -104,6 +104,41 @@ def test_sender_selection_by_configuration(settings):
     assert sender.from_number == "+15550001111"
 
 
+def test_api_key_credentials_enable_rest_features_without_auth_token(settings):
+    from app.voice.emergency_connector import TwilioTelephonyClient, build_telephony_client
+
+    s = settings.model_copy(
+        update={
+            "twilio_account_sid": "AC-test",
+            "twilio_api_key": "SK-test",
+            "twilio_api_secret": "secret",
+            "twilio_auth_token": "",
+            "twilio_phone_number": "+15550001111",
+            "emergency_connect_mode": "transfer",
+            "emergency_destination_numbers": "+2348000000112",
+            "call_routing_mode": "bridge",
+        }
+    )
+    assert s.twilio_rest_configured is True
+    assert s.notifications_mode == "twilio"
+    assert s.resolved_emergency_connect_mode == "transfer"
+    assert s.resolved_call_routing_mode == "bridge"
+    # Webhook signature validation still needs the account Auth Token.
+    assert s.signature_validation_active is False
+    assert isinstance(build_sender(s), TwilioSender)
+    assert isinstance(build_telephony_client(s), TwilioTelephonyClient)
+    # REST credentials alone (no phone number) are not enough for SMS/live modes.
+    bare = s.model_copy(update={"twilio_phone_number": ""})
+    assert bare.twilio_rest_configured is True
+    assert bare.notifications_mode == "simulated"
+    assert bare.resolved_emergency_connect_mode == "simulated"
+    assert bare.resolved_call_routing_mode == "simulated"
+    # API key without its secret is not treated as configured.
+    incomplete = s.model_copy(update={"twilio_api_secret": ""})
+    assert incomplete.twilio_rest_configured is False
+    assert incomplete.notifications_mode == "simulated"
+
+
 def test_notification_failure_does_not_break_booking_acceptance(ctx):
     from app.services import dispatch
     from app.services.location import geocode_text

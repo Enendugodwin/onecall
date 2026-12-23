@@ -16,6 +16,7 @@ from .database import make_engine, make_session_factory
 from .events import EventHub
 from .models import Base
 from .services.notifications import NotificationSender, build_sender
+from .voice.emergency_connector import TelephonyClient, build_telephony_client
 
 
 @dataclass
@@ -26,6 +27,7 @@ class AppContext:
     hub: EventHub
     sender: NotificationSender
     orchestrator: Orchestrator
+    telephony: TelephonyClient | None = None
 
     @contextmanager
     def session(self) -> Iterator[Session]:
@@ -49,6 +51,7 @@ def build_context(
     llm_client: LLMClient | None = None,
     sender: NotificationSender | None = None,
     hub: EventHub | None = None,
+    telephony_client: TelephonyClient | None = None,
 ) -> AppContext:
     settings.validate_for_environment()
     engine = make_engine(settings.database_url)
@@ -57,6 +60,7 @@ def build_context(
     session_factory = make_session_factory(engine)
     hub = hub or EventHub()
     sender = sender or build_sender(settings)
+    telephony = telephony_client if telephony_client is not None else build_telephony_client(settings)
     orchestrator = Orchestrator(settings, sender=sender, hub=hub, llm_client=llm_client)
     return AppContext(
         settings=settings,
@@ -65,4 +69,5 @@ def build_context(
         hub=hub,
         sender=sender,
         orchestrator=orchestrator,
+        telephony=telephony,
     )

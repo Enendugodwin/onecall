@@ -13,9 +13,9 @@ import re
 from sqlalchemy.orm import Session
 
 from ..config import Settings
-from ..enums import EMERGENCY_SIMULATION_NOTICE
+from ..enums import EMERGENCY_SIMULATION_NOTICE, EmergencyConnectMode
 from ..events import EventHub
-from ..models import Booking, Call, Caller, Conversation, ConversationEvent
+from ..models import Booking, Call, Caller, Conversation, ConversationEvent, EmergencyIncident
 from ..services.notifications import NotificationSender, build_sender
 from ..timeutil import utcnow
 from . import rules
@@ -78,14 +78,39 @@ def guard_reply(db: Session, ctx: ToolContext, reply: str) -> tuple[str, str | N
             else:
                 text = "No provider has confirmed the request yet. I'll let you know as soon as they respond."
 
-    # 2) Emergency replies must always carry the simulation disclosure unless
-    #    they are purely the "call 112" guidance.
-    if state.get("flow") == "emergency" and "simulat" not in text.lower():
-        mentions_service = bool(_EMERGENCY_SERVICE_RE.search(text))
-        claims_dispatch = bool(_EMERGENCY_DISPATCH_RE.search(text)) and not _NEGATION_RE.search(text)
-        if mentions_service or claims_dispatch:
-            reason = reason or "emergency_disclosure_missing"
-            text = f"{text} {EMERGENCY_SIMULATION_NOTICE}"
+    # 2) Emergency replies. Simulated incidents must carry the simulation
+    #    disclosure; live incidents must never claim a dispatch — only that
+    #    ONECALL is connecting the caller to the configured destination.
+    if state.get("flow") == "emergency":
+        incident = (
+            db.get(EmergencyIncident, state["emergency_incident_id"])
+            if state.get("emergency_incident_id")
+            else None
+        )
+        live_incident = bool(
+            incident is not None
+            and not incident.simulated
+            and incident.connect_mode
+            in (EmergencyConnectMode.TRANSFER, EmergencyConnectMode.BRIDGE)
+        )
+        if live_incident:
+            claims_dispatch = bool(_EMERGENCY_DISPATCH_RE.search(text)) and not _NEGATION_RE.search(text)
+            if claims_dispatch:
+                label = ctx.settings.emergency_destination_label or "emergency services"
+                reason = "emergency_dispatch_claim_blocked"
+                if incident.connect_mode == EmergencyConnectMode.TRANSFER:
+                    text = f"I'm connecting you to {label} now. Please stay on the line."
+                else:
+                    text = (
+                        f"I'm calling {label} for you now and connecting them to you. "
+                        "Please stay on the line."
+                    )
+        elif "simulat" not in text.lower():
+            mentions_service = bool(_EMERGENCY_SERVICE_RE.search(text))
+            claims_dispatch = bool(_EMERGENCY_DISPATCH_RE.search(text)) and not _NEGATION_RE.search(text)
+            if mentions_service or claims_dispatch:
+                reason = reason or "emergency_disclosure_missing"
+                text = f"{text} {EMERGENCY_SIMULATION_NOTICE}"
 
     if text != original:
         logger.info("guard override conversation=%s reason=%s", ctx.conversation.id, reason)

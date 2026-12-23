@@ -98,12 +98,12 @@ export default function HomePage() {
               <span className="chip">Voice AI service dispatch · Nigeria-first</span>
             </div>
 
-            <h1 className="text-4xl font-semibold leading-[1.05] tracking-tight text-mist-50 sm:text-6xl">
+            <h1 className="text-[42px] font-extrabold leading-[1.0] tracking-[-0.04em] text-mist-50 sm:text-[68px]">
               One Number.
               <br />
               One Call.
               <br />
-              <span className="text-signal-300">Help Comes to You.</span>
+              <span className="hero-accent">Help Comes to You.</span>
             </h1>
 
             <p className="max-w-xl text-base leading-relaxed text-mist-300 sm:text-lg">
@@ -253,9 +253,10 @@ export default function HomePage() {
               <div className="space-y-1.5">
                 <h3 className="text-base font-semibold text-mist-50">Emergency assistance</h3>
                 <p className="text-sm leading-relaxed text-mist-400">
-                  Life-threatening situations are detected immediately, answered with approved 112
-                  guidance, and raised as a high-priority incident for operators. Escalation is
-                  simulated in this demo and always labelled.
+                  Life-threatening situations are detected immediately and answered with approved 112
+                  guidance. When a live safety line is configured, ONECALL can reroute the caller&apos;s
+                  call to it or call it on the caller&apos;s behalf; in this demo escalation is simulated
+                  and always labelled.
                 </p>
               </div>
             </article>
@@ -276,8 +277,9 @@ export default function HomePage() {
               </h2>
               <p className="muted">
                 Ask for an electrician and a clinic in the same call — ONECALL keeps the context and
-                handles both. New categories plug into the same orchestrator, tools and dispatch
-                engine.
+                handles both. It can also reroute your call to a business&apos;s customer-support line in
+                its contact directory, or text you the recipe and ingredients you asked for. New
+                categories plug into the same orchestrator, tools and dispatch engine.
               </p>
             </div>
             <ul className="flex max-w-md flex-wrap gap-2" aria-label="Roadmap categories">
@@ -324,8 +326,9 @@ export default function HomePage() {
               </span>
               <h3 className="text-base font-semibold text-mist-50">Pretend an ambulance was called</h3>
               <p className="text-sm leading-relaxed text-mist-400">
-                Emergency calls are never delayed behind a provider search. Callers get concise
-                guidance to dial 112, and the demo states clearly that escalation is simulated.
+                Emergency calls are never delayed behind a provider search. Callers get concise guidance
+                to dial 112; a live transfer or callback only goes to a destination the operator
+                configured, and the demo states clearly when escalation is simulated.
               </p>
             </article>
           </div>

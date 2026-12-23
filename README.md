@@ -37,6 +37,16 @@ flowchart LR
 | One number, multiple needs | Scripted adapter + LLM | *"I need an electrician today, and I also want to know where I can get a nearby clinic appointment."* → handled in one call |
 | Provider failure / fallback | Complete | Provider declines or 45 s timeout → next ranked provider → caller told honestly → only confirmed after acceptance |
 
+### Live call connections and SMS information
+
+| Capability | Try saying | Behaviour |
+| --- | --- | --- |
+| **Emergency live connection** (opt-in) | *"My father is having difficulty breathing."* | Default demo = **simulated**. When `EMERGENCY_CONNECT_MODE=transfer` or `bridge` is configured with authorised destination numbers + Twilio REST credentials, the call is handed off via Conversation Relay `end` → `/twiml/connect-action`: **transfer** reroutes the caller's live call (`<Dial><Number>…`); **bridge** has ONECALL call the destination on the caller's behalf and join both in a conference bridge. Without a known location it asks one question first; failures play a fallback telling the caller to dial 112. |
+| **Directory call routing** (opt-in) | *"I need to talk to GTBank customer support."* | Looks the caller's words up in the contact directory (seeded `GTBank Customer Support (Demo)`, etc.) and records a `call_routes` row. With `CALL_ROUTING_MODE=transfer\|bridge` + Twilio REST credentials it transfers/bridges to the directory entry; in default **simulated** mode it says routing isn't enabled and reads out the stored number. Same handoff plumbing as emergency. |
+| **SMS information** | *"I want to cook a meal."* → *"Jollof rice."* or *"Text me the ingredients for pancakes."* | Looks up the stored knowledge library (6 demo recipes with ingredients + steps) and sends the recipe by Twilio SMS when SMS is configured. When SMS is simulated or fails it says so honestly and reads the ingredient summary aloud. |
+
+**Safety defaults:** live emergency/routing connections only activate with explicit operator configuration (live mode + valid E.164 destinations + Twilio REST credentials + `TWILIO_PHONE_NUMBER`). Nothing dials out in the default configuration. Responder TwiML and status callbacks are protected by per-entity HMAC tokens; the seeded demo directory/recipe content is fictional and labelled.
+
 ### Three connected interfaces (all backed by real API data)
 
 - **`/` — Caller landing & tracking** — value proposition, illustrative call flow, live service
@@ -65,7 +75,7 @@ flowchart LR
 
 | Check | Result |
 | --- | --- |
-| Backend test suite (`pytest -q`) | **115 passed**, 0 failed (104 s) — Python 3.12.10, SQLite |
+| Backend test suite (`pytest -q`) | **144 passed**, 0 failed (92 s, 2026-12-23) — Python 3.12.10, SQLite |
 | Frontend production build (`npm run build`) | **Compiled successfully**; TypeScript check passed (Next.js 16.5.3) |
 | Alembic migration on a fresh database + seed | Applied, 19 demo providers / 21 demo users created |
 | Live browser walkthrough (Chromium against running uvicorn + Next.js) | Landing, `/ops` (overview, dispatch detail, emergencies), `/provider` (login → offer → **Accept job** → active job), `/track/[id]` — all rendering real backend data |
@@ -133,7 +143,7 @@ watch it fall back to Ajah Express Mechanics automatically), and watch `/ops` up
 ### Run the tests
 
 ```bash
-cd backend && python -m pytest -q          # 115 passed
+cd backend && python -m pytest -q          # 144 passed
 cd frontend && npm run typecheck && npm run build
 ```
 
@@ -193,9 +203,11 @@ Caller ──phone──► Twilio Conversation Relay ──WSS /ws/relay──�
                  │ 2. hosted LLM tool-calling  ⇄  scripted adapter   │
                  │ 3. reply truth & safety guard                     │
                  └───────────────────────┬────────────────────────────┘
-                                         │ 19 typed tools (Pydantic validated)
+                                         │ 23 typed tools (Pydantic validated)
              providers.py (PostGIS / haversine) · dispatch.py (state machine, offers,
-             fallback, events) · emergency.py · notifications.py · audit.py
+             fallback, events) · emergency.py + emergency_connect.py (live transfer/bridge,
+             incidents) · call_routing.py (directory) · knowledge.py (SMS info) ·
+             notifications.py · audit.py
                                          │
        PostgreSQL + PostGIS  ·  Twilio SMS  ·  EventHub ──WS /ws/events──► Next.js (/ops, /provider, /track)
 ```
@@ -226,14 +238,15 @@ WebSocket protocol, design decisions, how to add new service categories.
 .
 ├── backend/
 │   ├── app/
-│   │   ├── agent/          rules, tools (19), llm_agent, scripted adapter, orchestrator + guard
+│   │   ├── agent/          rules, tools (23), llm_agent, scripted adapter, orchestrator + guard
 │   │   ├── api/            auth, provider, ops, caller, voice, relay (Conversation Relay WS), health
-│   │   ├── services/       providers, dispatch, emergency, location, notifications, audit
-│   │   ├── voice/          TwiML builders, Twilio signature validation
-│   │   ├── main.py · config.py · context.py · models.py · enums.py · security.py
+│   │   ├── services/       providers, dispatch, emergency, emergency_connect, call_routing,
+│   │   │                   knowledge, location, notifications, audit
+│   │   ├── voice/          TwiML builders, signature validation, handoff_flow, telephony client
+│   │   ├── main.py · config.py · context.py · models.py · enums.py · security.py · twilio_rest.py
 │   │   ├── events.py · sweeper.py · seed.py · database.py · timeutil.py
-│   ├── alembic/            initial migration (enables PostGIS on PostgreSQL)
-│   ├── tests/              115 pytest tests + E2E roadside booking
+│   ├── alembic/            migrations: initial schema + live connections / routing / knowledge
+│   ├── tests/              144 pytest tests (incl. live transfer & bridge handoff tests + E2E)
 │   ├── Dockerfile · requirements.txt · requirements-dev.txt · pytest.ini · alembic.ini
 ├── frontend/
 │   ├── src/app/            / (landing), /track/[id], /provider, /ops, globals.css
@@ -251,11 +264,11 @@ WebSocket protocol, design decisions, how to add new service categories.
 
 | Area | Endpoints |
 | --- | --- |
-| Voice (Twilio) | `POST /twiml`, `POST /twiml/connect-action`, `POST /voice/status`, `WS /ws/relay` |
+| Voice (Twilio) | `POST /twiml`, `POST /twiml/connect-action` (handoff), `POST /twiml/dial-action` (signed), `GET/POST /twiml/responder` (token), `POST /voice/connect-status` (token), `POST /voice/status`, `WS /ws/relay` |
 | Live events | `WS /ws/events?token=<JWT>` (ops/admin all events; providers only their own) |
 | Auth | `POST /api/auth/login`, `GET /api/auth/me` |
 | Provider portal (`provider` role) | `GET /api/provider/profile`, `PATCH /api/provider/availability`, `GET /api/provider/offers`, `POST /api/provider/offers/{id}/accept`, `POST /api/provider/offers/{id}/decline`, `GET /api/provider/jobs`, `POST /api/provider/jobs/{id}/status` |
-| Operations (`operations`/`admin`) | `GET /api/ops/overview`, `/bookings`, `/bookings/{id}`, `POST /bookings/{id}/cancel`, `/incidents`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/close`, `/providers`, `POST /providers/{id}/verification`, `/calls`, `/events`, `/audit` |
+| Operations (`operations`/`admin`) | `GET /api/ops/overview`, `/bookings`, `/bookings/{id}`, `POST /bookings/{id}/cancel`, `/incidents`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/close`, `/providers`, `POST /providers/{id}/verification`, `/calls`, `/events`, `/audit`, `GET /directory`, `PATCH /directory/{id}`, `GET /routes`, `GET /knowledge` |
 | Caller (public, capability URL) | `GET /api/caller/catalog`, `GET /api/caller/bookings/{booking_id}`, `POST /api/caller/bookings/{booking_id}/cancel` |
 | Health | `GET /api/health`, `GET /healthz`, interactive docs at `/api/docs` |
 
@@ -277,15 +290,20 @@ The essentials:
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_TOOL_ITERATIONS` | Tool-loop limits; timeout falls back to scripted adapter | `8`, `6` |
 | `OFFER_TIMEOUT_SECONDS`, `SWEEPER_INTERVAL_SECONDS` | Provider acceptance window and fallback sweeper cadence | `45`, `2` |
 | `DEMO_PASSWORD`, `SEED_DEMO_DATA` | Password for seeded demo accounts; set `SEED_DEMO_DATA=false` to skip demo data | `OneCall-Demo-2027!`, `true` |
+| `TWILIO_API_KEY`, `TWILIO_API_SECRET` | Twilio REST via API Key (preferred; needs `TWILIO_ACCOUNT_SID` + `TWILIO_PHONE_NUMBER`). `TWILIO_AUTH_TOKEN` remains required for `X-Twilio-Signature` validation | empty |
+| `EMERGENCY_CONNECT_MODE`, `EMERGENCY_DESTINATION_NUMBERS`, `EMERGENCY_DESTINATION_LABEL` | Live emergency connection: `simulated` (default) \| `transfer` (reroute caller) \| `bridge` (call destination on caller's behalf and join). Comma-separated E.164 destinations, tried in order; live only with Twilio REST credentials + phone number. Only use destinations you are authorised to call | `simulated`, empty, `emergency services` |
+| `CALL_ROUTING_MODE` | Directory call routing to business/support lines: `simulated` (default; reads the number) \| `transfer` \| `bridge` | `simulated` |
 | `CORS_ORIGINS` | Comma-separated allow-list for cross-origin browser access (empty = same-origin only) | localhost dev origins |
 | `RATE_LIMIT_PER_MINUTE`, `LOGIN_RATE_LIMIT_PER_MINUTE` | Per-IP in-process limits | `600`, `20` |
 
 ## Testing
 
 ```bash
-cd backend && python -m pytest -q     # 115 tests: rules, providers, state machine, dispatch/fallback,
+cd backend && python -m pytest -q     # 144 tests: rules, providers, state machine, dispatch/fallback,
                                       # scripted dialogue, emergencies, LLM tool loop + misbehaving-LLM
-                                      # guard, signatures, RBAC/IDOR, notifications, Relay WS, REST, E2E
+                                      # guard, live emergency transfer/bridge, directory routing transfer/
+                                      # bridge, SMS knowledge, signatures, RBAC/IDOR, notifications, Relay WS,
+                                      # REST, E2E
 ```
 
 Full inventory, mapping to the hackathon testing strategy, and what is not covered offline:
@@ -314,8 +332,9 @@ storyboard, and the submission checklist with honest status. A Devpost descripti
 
 ### Submission status at a glance
 
-- ✅ Working application (voice protocol, 19 tools, dispatch engine, provider portal, operations
-  dashboard, caller tracking, automated tests, Docker/Compose/Nginx, docs, MIT license)
+- ✅ Working application (voice protocol, 23 tools, dispatch engine, provider portal, operations
+  dashboard including live connections/routing/knowledge, caller tracking, 144 automated tests,
+  Docker/Compose/Nginx, docs, MIT license)
 - ☐ **Needs accounts/infrastructure (not done here):** create + push the public GitHub repo, connect a
   real Twilio number and test live calls, deploy the Compose stack to a public VPS with TLS, record
   and upload the under-3-minute YouTube demo, submit on Devpost, request the promo credit before the
@@ -325,8 +344,12 @@ storyboard, and the submission checklist with honest status. A Devpost descripti
 
 - Location capture resolves a 16-place Lagos gazetteer (demo areas); unknown addresses are asked
   again. Swap `app/services/location.py` for a real geocoder.
-- Emergency escalation is simulated by design; real dispatch requires authorised agency/telecom
-  integration.
+- Emergency escalation is simulated by default. Live **transfer** / **bridge** modes are implemented
+  and protocol-tested with a fake Twilio telephony client; they only activate when an operator sets
+  the mode, authorised destinations and Twilio REST credentials. Seeded directory contacts and
+  recipe content are fictional demo data (placeholder numbers in the reserved +1 555 0100–0199
+  range); update them before enabling live call routing. A real emergency-dispatch integration
+  still requires authorised agency/telecom agreements.
 - The scripted adapter supports one active service request plus queued informational intents; the
   hosted-LLM path is more flexible.
 - Single uvicorn worker with an in-process live-event hub and in-memory rate limiter (suitable for a

@@ -3,7 +3,7 @@
 ## How to run
 
 ```bash
-# Backend — 115 tests, no network, no credentials required
+# Backend - 145 tests, no network, no credentials required
 cd backend
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
@@ -20,12 +20,12 @@ Each test gets its own temporary SQLite database and a fresh FastAPI app (demo d
 hosted LLM is exercised with a deterministic fake client, and Twilio is exercised with signed HTTP
 requests and a WebSocket client that speaks the Conversation Relay protocol.
 
-## Latest local result (2026-12-22)
+## Latest local result (2026-12-23)
 
 | Suite | Result |
 | --- | --- |
-| `pytest -q` (backend) | **115 passed**, 0 failed — 104 s — Python 3.12.10, SQLAlchemy 2.1.10, FastAPI 0.168.4, Windows 11 |
-| `npm run build` (frontend) | **Compiled successfully**; TypeScript check passed; 6 routes generated (Next.js 16.5.3) |
+| `pytest -q` (backend) | **145 passed**, 0 failed — 92 s — Python 3.12.10, SQLAlchemy 2.1.10, FastAPI 0.168.4, Windows 11 |
+| `npm run build` (frontend) | **Compiled successfully**; TypeScript check passed; 6 routes generated (Next.js 16.5.3, Twilio-Console-style light theme) |
 | Live browser check | Landing, `/provider`, `/ops`, `/track/[id]` driven in Chromium against a running backend; full call → offer → accept → tracking flow verified |
 | Live WebSocket check | Real `uvicorn` process driven by a Conversation Relay client: roadside, electrician + accept, emergency, towing decline → fallback → complete; sweeper timeout fallback observed |
 
@@ -41,7 +41,10 @@ requests and a WebSocket client that speaks the Conversation Relay protocol.
 | `tests/test_llm_agent.py` | 12 | Tool registry completeness + schema shape; validation errors; provider-only tools refuse caller context; tool-calling loop executes tools and returns content; LLM failure/timeout fallback to scripted; tool-iteration exhaustion fallback; truth guard blocks false acceptance and false emergency dispatch; guard allows claim after real acceptance; guard appends simulation notice; empty reply; **misbehaving LLM cannot bypass caller approval** |
 | `tests/test_voice_relay.py` | 8 | Relay lifecycle + hang-up closes call; partial prompts combine into one turn; interrupt recorded and conversation continues; DTMF 1 = yes; malformed/error/info messages ignored; reconnect reuses conversation and state; events WebSocket auth + delivery; provider event filtering |
 | `tests/test_security.py` | 9 | scrypt hashing; JWT round-trip/expiry/tamper; Twilio webhook signature (missing, invalid, tampered params, valid, connect-action); WebSocket signature validation; validation skipped without auth token; RBAC between provider/ops/anonymous/invalid token; failed login audited; provider cannot accept/decline another provider's offer (IDOR); health + catalog |
-| `tests/test_notifications.py` | 6 | Money and message formatting, tracking links, simulated delivery recording, failed/exploding sender recorded without breaking acceptance, sender selection by configuration |
+| `tests/test_notifications.py` | 7 | Money and message formatting, tracking links, simulated delivery recording, failed/exploding sender recorded without breaking acceptance, sender selection by configuration, API-key credentials enabling REST features without an Auth Token |
+| `tests/test_emergency_connect.py` | 9 | Config resolution + destination validation (live mode refused without credentials → simulated); default stays simulated with no handoff; **live transfer** WS dialog → `end` handoff → `<Dial><Number>…` TwiML → dial-action completed/no-answer outcomes; **live bridge** → `calls.create` on the caller's behalf → conference TwiML → token-protected responder TwiML → outbound status callbacks (connected/completed/no-answer redirect); caller hang-up cancels outbound leg; immediate outbound failure; live-mode guard blocks dispatch claims; signed `/twiml/connect-action` with `HandoffData`; token scope separation |
+| `tests/test_call_routing.py` | 12 | Directory alias lookup + phone validation; simulated routing reads the number with no route; unknown contact; weak vs strong routing phrases; inactive contact; **live transfer** routing WS → handoff → `<Dial>` → completed/failed; **live bridge** routing → outbound call + conference + responder TwiML + status callbacks + hang-up cancel; routing config resolution; ops directory/knowledge/routes API + RBAC + audit; health reports modes |
+| `tests/test_knowledge_sms.py` | 8 | Recipe lookup/keyword scoring/candidates; demo-labelled SMS body limit; `send_information_sms` simulated notification recorded; cook-a-meal → ask → choose flow; unknown choice keeps asking; direct recipe request; SMS sent via injected sender ("Done — I've texted you…"); failed SMS reported honestly with ingredients read aloud |
 | `tests/test_api.py` | 9 | Provider availability toggling changes discovery; portal offer accept + job lifecycle + invalid transitions + cross-provider denial; decline via API triggers fallback; ops overview/bookings/events/calls/providers/cancel/audit; incident acknowledge/close; provider verification updates; caller tracking/cancel/409/404; security headers; login rate limiting |
 | `tests/test_e2e_roadside.py` | 1 | **Complete roadside booking** through the Conversation Relay WebSocket → provider portal REST → caller tracking → provider job lifecycle → completion → notifications → ops dashboard records → completed-call cleanup |
 
@@ -62,12 +65,15 @@ full lifecycle.
 | Security | invalid Twilio signature, unauthorised provider/admin | `test_security.py`, `test_api.py` |
 | Reliability | LLM timeout, notification failure, tool failure, reconnect | `test_llm_agent.py`, `test_notifications.py`, `test_voice_relay.py::test_reconnect_reuses_existing_conversation`; database failure returns safe errors via exception handling |
 | Concurrency | simultaneous calls and offers | Not stress-tested with a load generator; covered structurally by per-call conversations, unique offer/booking constraints and idempotency. Run a k6/Locust pass on the deployed stack before the final demo. |
+| Live connections | emergency/routing transfer + bridge | `test_emergency_connect.py`, `test_call_routing.py` (protocol & state with a fake Twilio telephony client) |
+| SMS information | recipe lookup, delivery honesty | `test_knowledge_sms.py` |
 
 ## Not verified by the automated suite (requires credentials / infrastructure)
 
 1. **Live Twilio PSTN call** — Conversation Relay onboarding, real STT/TTS audio quality and latency.
    The WebSocket protocol and Twilio signatures are tested with local clients and the official
-   `RequestValidator`.
+   `RequestValidator`. The Twilio API key was verified to authenticate, but account-scoped checks
+   need `TWILIO_ACCOUNT_SID` (Twilio error 70004 without it).
 2. **PostgreSQL + PostGIS path** — the SQL in `search_providers` uses `ST_DistanceSphere` on
    PostgreSQL; migrations and the app were exercised on SQLite only in this environment (no Docker
    engine / PostgreSQL server available here). Run `test_providers.py` against PostgreSQL before the

@@ -91,11 +91,18 @@ def setup_call(ctx: AppContext, data: dict) -> dict:
     return info
 
 
-def run_turn(ctx: AppContext, conversation_id: str, text: str) -> str:
+def run_turn(ctx: AppContext, conversation_id: str, text: str) -> tuple[str, dict | None]:
+    """Run one caller turn. Returns ``(reply, pending_handoff)``.
+
+    ``pending_handoff`` is set when the agent requested a live connection
+    (emergency services or a directory call route). The relay sends the reply
+    text first, then ends the Conversation Relay session with ``handoffData`` so
+    Twilio can execute the TwiML returned by ``/twiml/connect-action``.
+    """
     with ctx.session() as db:
         conversation = db.get(Conversation, conversation_id)
         if conversation is None:
-            return "Sorry, I lost the call context. Could you repeat that?"
+            return "Sorry, I lost the call context. Could you repeat that?", None
         call = db.get(Call, conversation.call_id)
         state = conversation.state or {}
         caller = db.get(Caller, state.get("caller_id")) if state.get("caller_id") else None
@@ -105,7 +112,14 @@ def run_turn(ctx: AppContext, conversation_id: str, text: str) -> str:
             caller = Caller(phone=call.from_number or "unknown")
             db.add(caller)
             db.flush()
-        return ctx.orchestrator.handle_turn(db, conversation=conversation, call=call, caller=caller, text=text)
+        reply = ctx.orchestrator.handle_turn(db, conversation=conversation, call=call, caller=caller, text=text)
+        final_state = dict(conversation.state or {})
+        handoff = final_state.pop("pending_handoff", None)
+        if handoff is not None:
+            # Clear it so the handoff can never fire twice for the same call.
+            conversation.state = final_state
+            db.flush()
+        return reply, handoff if isinstance(handoff, dict) else None
 
 
 def end_call(ctx: AppContext, conversation_id: str) -> None:
@@ -168,12 +182,12 @@ async def _process_and_send(
     send_lock: asyncio.Lock,
 ) -> None:
     try:
-        reply = await asyncio.to_thread(run_turn, ctx, conversation_id, text)
+        reply, handoff = await asyncio.to_thread(run_turn, ctx, conversation_id, text)
     except asyncio.CancelledError:
         raise
     except Exception:
         logger.exception("Turn processing failed")
-        reply = "Sorry, I had trouble with that. Could you say that again?"
+        reply, handoff = "Sorry, I had trouble with that. Could you say that again?", None
     chunks = _split_sentences(reply)
     async with send_lock:
         for index, chunk in enumerate(chunks):
@@ -190,6 +204,21 @@ async def _process_and_send(
                 )
             except Exception:
                 return
+        if handoff is not None:
+            # End the Conversation Relay session and hand control back to
+            # Twilio. Twilio then requests /twiml/connect-action with
+            # HandoffData, where the live connection TwiML is served.
+            try:
+                await websocket.send_json(
+                    {"type": "end", "handoffData": json.dumps(handoff, separators=(",", ":"))}
+                )
+                logger.info(
+                    "relay handoff conversation=%s kind=%s",
+                    conversation_id,
+                    handoff.get("kind") or "emergency",
+                )
+            except Exception:
+                logger.exception("Failed to send handoff end message")
 
 
 @router.websocket("/ws/relay")

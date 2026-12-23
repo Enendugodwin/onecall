@@ -139,6 +139,54 @@ Prerequisites: a Twilio account (Conversation Relay requires accepting the **Pre
 Generative AI/ML Features Addendum** — in the Console: *Voice → Settings → Privacy & Security*), a
 Twilio phone number with Voice capability, and a public HTTPS/WSS endpoint (VPS domain or a tunnel).
 
+### Twilio credentials: Auth Token vs API Key
+
+- **REST calls** (SMS confirmations, outbound bridge calls, status checks) work with either
+  `TWILIO_AUTH_TOKEN` or `TWILIO_API_KEY` + `TWILIO_API_SECRET` (plus `TWILIO_ACCOUNT_SID`). An API
+  key cannot discover its own Account SID (Twilio error 70004), so `TWILIO_ACCOUNT_SID` (AC…) must be
+  set explicitly.
+- **`X-Twilio-Signature` validation** requires the account Auth Token. With an API key only, set
+  `TWILIO_VALIDATE_SIGNATURES=false` and rely on the token-protected action URLs; enable it as soon as
+  the Auth Token is available (recommended).
+- Never commit `.env`; rotate keys shared in chat.
+
+### Optional: live emergency connection and call routing
+
+Defaults are `simulated` (no external call). To enable real connections:
+
+```dotenv
+# emergency: transfer = reroute the caller's live call; bridge = ONECALL calls them on the caller's behalf
+EMERGENCY_CONNECT_MODE=transfer            # or bridge, or simulated (default)
+EMERGENCY_DESTINATION_NUMBERS=+234XXXXXXXXXX,+234YYYYYYYYYY
+EMERGENCY_DESTINATION_LABEL=Lagos Safety Desk
+EMERGENCY_DIAL_TIMEOUT_SECONDS=25
+
+# business support routing from the contact directory ("talk to GTBank customer support")
+CALL_ROUTING_MODE=simulated                # or transfer / bridge
+```
+
+Requirements for live modes: `TWILIO_ACCOUNT_SID` + REST credentials (Auth Token or API Key + secret)
++ `TWILIO_PHONE_NUMBER`, plus for emergency at least one valid E.164 destination. If anything is
+missing the backend logs a warning and stays in simulated mode. The public URL (`PUBLIC_BASE_URL`)
+must be reachable by Twilio — it is embedded in the handoff TwiML (dial action, responder TwiML,
+status callbacks).
+
+**Before enabling:**
+- Only use destination numbers you are authorised to call. Do not point this at an emergency number
+  (112/911/etc.) without an explicit agreement with that PSAP/agency — automated and test calls to
+  emergency lines are harmful and may be illegal.
+- Directory entries seeded with `(Demo)` names use fictional `+1 555 01xx` numbers. Update them via
+  the ops API before enabling `CALL_ROUTING_MODE`:
+
+  ```bash
+  TOKEN=$(curl -s -X POST https://your-host/api/auth/login -H 'Content-Type: application/json' \
+    -d '{"email":"ops@onecall.demo","password":"<DEMO_PASSWORD>"}' | jq -r .access_token)
+  curl -s https://your-host/api/ops/directory -H "Authorization: Bearer $TOKEN"      # find the contact id
+  curl -s -X PATCH https://your-host/api/ops/directory/<id> -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d '{"phone_numbers":["+234XXXXXXXXXX"],"description":"Verified official support line"}'
+  ```
+
 ### Local tunnel for testing
 
 ```bash
@@ -146,8 +194,9 @@ ngrok http 8000
 # or: cloudflared tunnel --url http://localhost:8000
 ```
 
-Set `PUBLIC_BASE_URL` to the tunnel URL (e.g. `https://abc123.ngrok.app`) in `backend/.env` and
-restart the backend, because both the TwiML WebSocket URL and signature validation use it.
+The quick tunnel URL changes on restart: update `PUBLIC_BASE_URL` in `backend/.env`, restart the
+backend, and make sure the Twilio number's voice webhook points at the same host (`/twiml`).
+Free ngrok/cloudflared random URLs are for demos only.
 
 ### Environment variables
 

@@ -69,10 +69,17 @@ def create_app(
     llm_client=None,
     sender=None,
     hub=None,
+    telephony_client=None,
 ) -> FastAPI:
     settings = settings or get_settings()
     _configure_logging(settings.log_level)
-    ctx = build_context(settings, llm_client=llm_client, sender=sender, hub=hub)
+    ctx = build_context(
+        settings,
+        llm_client=llm_client,
+        sender=sender,
+        hub=hub,
+        telephony_client=telephony_client,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

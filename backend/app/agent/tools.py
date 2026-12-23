@@ -19,8 +19,8 @@ from sqlalchemy.orm import Session
 
 from ..config import Settings
 from ..enums import SERVICE_CATEGORY_MAP
-from ..models import Call, Caller, Conversation, Provider, ServiceRequest
-from ..services import dispatch, emergency, notifications, providers
+from ..models import Call, Caller, Conversation, DirectoryContact, Provider, ServiceRequest
+from ..services import call_routing, dispatch, emergency, emergency_connect, knowledge, notifications, providers
 from ..services.audit import record_audit
 from ..services.location import geocode_text
 from ..services.notifications import NotificationSender, format_money
@@ -155,6 +155,29 @@ class UpdateEmergencyLocationInput(BaseModel):
     lat: float | None = None
     lon: float | None = None
     incident_id: str | None = None
+
+
+class ConnectEmergencyServicesInput(BaseModel):
+    incident_id: str | None = Field(
+        default=None,
+        description="Emergency incident id; defaults to the active emergency incident on this call.",
+    )
+
+
+class SearchDirectoryInput(BaseModel):
+    query: str = Field(
+        description="The caller's words describing who they want to reach, e.g. 'GTBank customer support'."
+    )
+
+
+class RouteCallToContactInput(BaseModel):
+    contact_id: str = Field(description="Directory contact id returned by search_directory.")
+
+
+class SendInformationSmsInput(BaseModel):
+    query: str = Field(
+        description="The caller's words for what they want information about, e.g. 'jollof rice' or 'I want to cook a meal'."
+    )
 
 
 class EscalateToHumanInput(BaseModel):
@@ -589,6 +612,7 @@ def tool_create_emergency_incident(ctx: ToolContext, payload: EmergencyIncidentI
     lat = payload.lat if payload.lat is not None else location.get("lat")
     lon = payload.lon if payload.lon is not None else location.get("lon")
     guidance = rules.emergency_guidance(payload.kind)
+    connect_mode = ctx.settings.resolved_emergency_connect_mode
     incident = emergency.create_emergency_incident(
         ctx.db,
         kind=payload.kind,
@@ -601,13 +625,128 @@ def tool_create_emergency_incident(ctx: ToolContext, payload: EmergencyIncidentI
         lat=lat,
         lon=lon,
         guidance=guidance,
-        simulated=True,
+        simulated=(connect_mode == "simulated"),
+        connect_mode=connect_mode,
         emit=ctx.emit,
     )
     state = ctx.state
     state["emergency_incident_id"] = incident.id
+    state["emergency_connect_mode"] = connect_mode
+    state["emergency_connect_requested"] = False
     ctx.save_state(state)
     return emergency.serialize_incident(incident)
+
+
+def tool_connect_emergency_services(
+    ctx: ToolContext, payload: ConnectEmergencyServicesInput
+) -> dict:
+    """Request a live transfer / outbound bridge to the configured emergency destination."""
+    state = ctx.state
+    incident_id = payload.incident_id or state.get("emergency_incident_id")
+    if not incident_id:
+        raise ToolError("incident_missing", "No emergency incident on this call")
+    incident = ctx.db.get(emergency.EmergencyIncident, incident_id)
+    if incident is None:
+        raise ToolError("incident_not_found", "Emergency incident not found")
+    if incident.status == "closed":
+        raise ToolError("incident_closed", "Emergency incident is closed")
+    result = emergency_connect.request_connect(
+        ctx.db,
+        incident,
+        settings=ctx.settings,
+        actor=ctx.acting_actor,
+        emit=ctx.emit,
+    )
+    state = ctx.state
+    state["emergency_connect_requested"] = bool(result.get("requested"))
+    state["emergency_connect_mode"] = result.get("mode", "simulated")
+    if result.get("requested"):
+        # The relay WebSocket reads this after sending the reply and ends the
+        # Conversation Relay session with a handoff so Twilio can dial out.
+        state["pending_handoff"] = {
+            "kind": "emergency",
+            "incident_id": incident.id,
+            "mode": result["mode"],
+        }
+    ctx.save_state(state)
+    return result
+
+
+def tool_search_directory(ctx: ToolContext, payload: SearchDirectoryInput) -> dict:
+    matches = call_routing.find_contacts(ctx.db, payload.query)
+    return {
+        "query": payload.query,
+        "count": len(matches),
+        "matches": matches,
+        "note": (
+            "Demo directory entries use fictional placeholder numbers."
+            if any(m.get("is_demo") for m in matches)
+            else ""
+        ),
+    }
+
+
+def tool_route_call_to_contact(ctx: ToolContext, payload: RouteCallToContactInput) -> dict:
+    contact = ctx.db.get(DirectoryContact, payload.contact_id)
+    if contact is None:
+        raise ToolError("contact_not_found", "Directory contact not found")
+    if not contact.active:
+        raise ToolError("contact_inactive", "This directory contact is not active")
+    result = call_routing.request_route(
+        ctx.db,
+        contact=contact,
+        call=ctx.call,
+        conversation=ctx.conversation,
+        caller=ctx.caller,
+        settings=ctx.settings,
+        actor=ctx.acting_actor,
+        emit=ctx.emit,
+    )
+    state = ctx.state
+    state["routing_mode"] = result.get("mode")
+    if result.get("requested"):
+        state["pending_handoff"] = {
+            "kind": "route",
+            "route_id": result["route_id"],
+            "mode": result["mode"],
+        }
+    ctx.save_state(state)
+    return result
+
+
+def tool_send_information_sms(ctx: ToolContext, payload: SendInformationSmsInput) -> dict:
+    lookup = knowledge.lookup_knowledge(ctx.db, payload.query)
+    matched = lookup["matched"]
+    if matched is None:
+        return {
+            "found": False,
+            "title": None,
+            "delivery": None,
+            "candidates": [entry.title for entry in lookup["candidates"]],
+            "summary": "",
+            "sms_preview": "",
+            "is_demo": True,
+        }
+    record = knowledge.send_knowledge_sms(ctx.db, ctx.sender, caller=ctx.caller, entry=matched)
+    ctx.db.flush()
+    state = ctx.state
+    state["last_info_slug"] = matched.slug
+    ctx.save_state(state)
+    return {
+        "found": True,
+        "slug": matched.slug,
+        "title": matched.title,
+        "delivery": record.status,
+        "notification_id": record.id,
+        "summary": matched.summary,
+        "sms_preview": knowledge.build_sms_body(matched)[:200],
+        "is_demo": matched.is_demo,
+        "candidates": [],
+        "note": (
+            "delivery='sent' means the SMS was handed to Twilio; 'simulated' means SMS is not "
+            "connected in this demo and nothing reached the caller's phone; 'failed' means the send failed."
+        ),
+    }
 
 
 def tool_update_emergency_location(ctx: ToolContext, payload: UpdateEmergencyLocationInput) -> dict:
@@ -775,7 +914,7 @@ TOOL_SPECS: list[ToolSpec] = [
     ),
     ToolSpec(
         "create_emergency_incident",
-        "Create a high-priority emergency incident for the operations team. This is a SIMULATED escalation; no emergency service is contacted.",
+        "Create a high-priority emergency incident for the operations team. Without a configured live emergency destination this is a SIMULATED escalation; no emergency service is contacted.",
         EmergencyIncidentInput,
         tool_create_emergency_incident,
     ),
@@ -784,6 +923,30 @@ TOOL_SPECS: list[ToolSpec] = [
         "Attach the caller's location to the active emergency incident.",
         UpdateEmergencyLocationInput,
         tool_update_emergency_location,
+    ),
+    ToolSpec(
+        "connect_emergency_services",
+        "Request a live connection to emergency services for the active incident: reroute/transfer the caller's live call or place a call on the caller's behalf and bridge it to the caller. Only works when a live emergency destination is configured; otherwise it reports simulated mode and places no call. Does not mean the responder has answered yet.",
+        ConnectEmergencyServicesInput,
+        tool_connect_emergency_services,
+    ),
+    ToolSpec(
+        "search_directory",
+        "Look up a business or customer-support contact in ONECALL's contact directory. Use for requests like 'I need to talk to GTBank customer support'. Returns matching contacts with ids, labels, demo flags and stored phone numbers. Never invent a number or organisation that the directory does not contain.",
+        SearchDirectoryInput,
+        tool_search_directory,
+    ),
+    ToolSpec(
+        "route_call_to_contact",
+        "Route the caller's live call to a directory contact: either transfer/reroute the call or call the contact on the caller's behalf and bridge them. Only performs a live connection when call routing is enabled; otherwise reports simulated mode with no transfer. Success means the handoff was requested, not that the destination answered.",
+        RouteCallToContactInput,
+        tool_route_call_to_contact,
+    ),
+    ToolSpec(
+        "send_information_sms",
+        "Look up a stored information entry (for example a recipe's ingredients and steps) and send it to the caller by SMS. Returns the stored summary and the truthful delivery status ('sent', 'simulated' or 'failed'). Never invent ingredients or facts: only use the returned entry, and if nothing matches, offer the candidate titles instead.",
+        SendInformationSmsInput,
+        tool_send_information_sms,
     ),
     ToolSpec(
         "escalate_to_human",

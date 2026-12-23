@@ -253,6 +253,7 @@ class DispatchEvent(Base):
     booking_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
     service_request_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
     emergency_incident_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    call_route_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
     event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
     actor: Mapped[str] = mapped_column(String(64), default="system")
     message: Mapped[str] = mapped_column(String(400), default="")
@@ -279,9 +280,79 @@ class EmergencyIncident(Base):
     )
     simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     guidance: Mapped[list] = mapped_column(JSON, default=list)
+    # Live emergency connection state (transfer to a destination, or outbound
+    # call joined into a conference bridge with the caller).
+    connect_mode: Mapped[str] = mapped_column(String(16), default="simulated")
+    connect_status: Mapped[str] = mapped_column(String(24), default="simulated")
+    connect_destination: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    connect_call_sid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    connect_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    connected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     acknowledged_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class DirectoryContact(Base):
+    """A business / support line the caller can ask ONECALL to route them to."""
+
+    __tablename__ = "directory_contacts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    display_name: Mapped[str] = mapped_column(String(180), nullable=False)
+    organization: Mapped[str] = mapped_column(String(180), default="")
+    department: Mapped[str] = mapped_column(String(120), default="Customer Support")
+    category: Mapped[str] = mapped_column(String(40), default="business_support")
+    description: Mapped[str] = mapped_column(Text, default="")
+    aliases: Mapped[list] = mapped_column(JSON, default=list)
+    phone_numbers: Mapped[list] = mapped_column(JSON, default=list)
+    country: Mapped[str] = mapped_column(String(8), default="NG")
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class CallRoute(Base):
+    """One request to route a caller's live call to a directory entry."""
+
+    __tablename__ = "call_routes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    call_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
+    conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    caller_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    caller_phone: Mapped[str] = mapped_column(String(40), default="")
+    contact_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    label: Mapped[str] = mapped_column(String(180), default="")
+    destinations: Mapped[list] = mapped_column(JSON, default=list)
+    destination: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    mode: Mapped[str] = mapped_column(String(16), default="simulated")
+    status: Mapped[str] = mapped_column(String(24), default="requested", index=True)
+    outbound_call_sid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    caller_call_sid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    connected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class KnowledgeSource(Base):
+    """Verified/demo information ONECALL can read or send to the caller by SMS."""
+
+    __tablename__ = "knowledge_sources"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    slug: Mapped[str] = mapped_column(String(80), unique=True, index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), default="recipe")
+    keywords: Mapped[list] = mapped_column(JSON, default=list)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    sms_body: Mapped[str] = mapped_column(Text, default="")
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 

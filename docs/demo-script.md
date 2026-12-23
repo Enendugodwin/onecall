@@ -60,6 +60,35 @@ Safety guarantees shown: deterministic detection before any LLM/provider lookup;
 claim that an ambulance was dispatched; permanent dashboard banner; incidents work even when every
 provider is offline.
 
+**Live connection (opt-in, when `EMERGENCY_CONNECT_MODE=transfer|bridge` + destinations + Twilio
+REST credentials are configured):** ONECALL asks one location question at most, then says *"I'm
+connecting you to {label} now"* (transfer) or *"I'm calling {label} for you now and connecting them
+to you"* (bridge). The relay ends with `handoffData`; `/twiml/connect-action` either returns
+`<Dial><Number>…</Number></Dial>` rerouting the caller's live call, or calls
+`calls.create` on the caller's behalf and places both parties in a conference room. `/ops` shows
+**LIVE CALL TRANSFER / LIVE CALLBACK BRIDGE** with dialing → connected → completed / failed /
+cancelled. If nobody answers, the caller hears *"We could not connect you to {label}. Please call
+112 directly now."* Only configure destinations you are authorised to call — never a public
+emergency number for testing.
+
+---
+
+## Demo E — "I need to talk to GTBank customer support" (directory call routing)
+
+1. Caller: *"I need to talk to GTBank customer support."*
+   - **Default (simulated routing):** *"I found GTBank Customer Support (Demo) in the directory (demo entry). Live call routing isn't enabled in this demo, so I can't transfer your call. Their number is +15550100117."* Nothing is dialled.
+   - **Live (`CALL_ROUTING_MODE=transfer`):** *"I'm connecting you to GTBank Customer Support (Demo) now. Please stay on the line."* → `handoffData {"kind":"route","route_id":…,"mode":"transfer"}` → `<Dial><Number>+1…</Number></Dial>` reroutes the caller.
+   - **Live (`CALL_ROUTING_MODE=bridge`):** *"I'm calling GTBank Customer Support (Demo) for you now and connecting them to you. Please stay on the line."* → ONECALL dials the directory number, the responder hears *"Call from ONECALL. A caller would like to speak with GTBank Customer Support (Demo). Connecting you now."*, both join a conference.
+2. `/ops → Directory`: call routing history shows the route with its real status; the **Contact directory** lists the seeded entries (`DEMO ENTRY`). The seeded numbers are fictional `+1 555 01xx` placeholders — update a contact with the verified official line via `PATCH /api/ops/directory/{id}` (or the API shown in `docs/deployment.md`) before expecting a real connection.
+
+## Demo F — "I want to cook a meal" (SMS information)
+
+1. Caller: *"I want to cook a meal."* → *"I can text you a recipe. I have Beans Porridge, Egusi Soup, Jollof Rice, Nigerian Fried Rice, Pancakes or Tomato Stew. Which one would you like?"*
+2. Caller: *"Jollof rice."*
+   - **Twilio SMS configured:** *"Done — I've texted you the Jollof Rice recipe with the ingredients and steps. Enjoy!"* The SMS contains `[ONECALL demo info] Jollof Rice (serves 4). Ingredients: … Steps: …`.
+   - **SMS not configured (simulated):** *"SMS delivery isn't connected in this demo, so I can't text it yet — but here are the ingredients for Jollof Rice: long-grain rice, ripe tomatoes, red bell pepper, …"* The attempt is recorded as `simulated`; the agent never claims a text arrived.
+   - Also works directly: *"Text me the ingredients for pancakes."* → the SMS body is stored, labelled demo content; `/ops → Directory` lists the SMS information library.
+
 ---
 
 ## Demo D — Provider failure & fallback
@@ -113,7 +142,7 @@ Recording checklist:
 | Architecture diagram | ✅ Mermaid diagrams in `docs/architecture.md` |
 | Provider portal (accept/decline/ETA/status) | ✅ Implemented and browser-verified; covered by API/E2E tests |
 | Operations dashboard (bookings, incidents, providers, audit, live updates) | ✅ Implemented and browser-verified |
-| Automated tests | ✅ 115 backend tests passing (offline); frontend `next build` passes |
+| Automated tests | ✅ 145 backend tests passing (offline); frontend `next build` passes |
 | Public YouTube demo (under 3 minutes) | ☐ Record after the Twilio number is live |
 | Devpost description | ✅ Draft in `docs/devpost-submission.md` (add final links) |
 | Judges' test access (phone number or hosted outbound trigger, credentials) | ☐ Deploy with `docker compose`, add Twilio number, list demo accounts in Devpost |

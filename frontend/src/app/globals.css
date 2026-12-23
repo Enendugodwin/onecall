@@ -1,36 +1,54 @@
 @import "tailwindcss";
 
+/*
+ * ONECALL console theme — modelled on the Twilio Console (1console.twilio.com):
+ * light dotted canvas, crisp white cards, deep-navy display headings, Twilio
+ * red brand mark, blue interactive accents and slim icon rails.
+ *
+ * Token names are unchanged from the earlier dark theme so every component
+ * inherits the new palette; the values (and the remapped `white` token, used
+ * for hairline borders/tints) are what changed.
+ */
 @theme {
-  --color-ink-950: #04070f;
-  --color-ink-900: #070d1a;
-  --color-ink-850: #0b1425;
-  --color-ink-800: #101c33;
-  --color-ink-700: #1a2c4a;
-  --color-ink-600: #29416a;
+  --color-ink-950: #f4f7fd; /* page background */
+  --color-ink-900: #ffffff; /* cards / surfaces */
+  --color-ink-850: #eef2f9; /* subtle fills */
+  --color-ink-800: #e8eef8; /* stronger fills */
+  --color-ink-700: #d7e0ee;
+  --color-ink-600: #c3d0e3;
 
-  --color-mist-50: #f5f8fd;
-  --color-mist-100: #e7eef9;
-  --color-mist-200: #cddaef;
-  --color-mist-300: #a9bcd9;
-  --color-mist-400: #8197b8;
-  --color-mist-500: #5f7596;
+  --color-mist-50: #0d122b; /* display headings (Twilio ink) */
+  --color-mist-100: #1b2740;
+  --color-mist-200: #2f3d57;
+  --color-mist-300: #44546e;
+  --color-mist-400: #5b6b85;
+  --color-mist-500: #6b7a92;
 
-  --color-signal-200: #a7f3e6;
-  --color-signal-300: #5eead4;
-  --color-signal-400: #2dd4bf;
-  --color-signal-500: #14b8a6;
+  --color-signal-200: #0b4fc4;
+  --color-signal-300: #1d5fd6; /* links, icons, hover */
+  --color-signal-400: #2563eb; /* primary actions */
+  --color-signal-500: #1a49b8;
 
-  --color-warn-300: #fcd34d;
-  --color-warn-400: #fbbf24;
+  --color-warn-300: #b45309;
+  --color-warn-400: #d97706;
 
-  --color-alert-300: #fda4af;
-  --color-alert-400: #fb7185;
-  --color-alert-500: #f43f5e;
+  --color-alert-100: #7a271a;
+  --color-alert-200: #b42318;
+  --color-alert-300: #b42318;
+  --color-alert-400: #d92d20;
+  --color-alert-500: #f04438;
 
-  --color-sky-soft: #7dd3fc;
+  /* `white/NN` is used throughout for hairline borders and faint tints; on the
+     light console those need to be ink tints, so the token itself is remapped.
+     True white is written as an explicit hex where needed. */
+  --color-white: #0f1b33;
 
-  --font-sans: "Inter", "Segoe UI", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-twilio-red: #f22f46;
+
+  --font-sans: var(--font-inter), "Inter", "Segoe UI", ui-sans-serif, system-ui, -apple-system,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
 
   --animate-dot: dot 2.4s ease-in-out infinite;
   --animate-rise: rise 0.5s ease-out both;
@@ -40,11 +58,11 @@
   0%,
   100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgba(45, 212, 191, 0.45);
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.35);
   }
   50% {
-    opacity: 0.75;
-    box-shadow: 0 0 0 6px rgba(45, 212, 191, 0);
+    opacity: 0.7;
+    box-shadow: 0 0 0 6px rgba(37, 99, 235, 0);
   }
 }
 
@@ -61,27 +79,36 @@
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
     scroll-behavior: smooth;
+    background-color: #f4f7fd;
   }
 
   body {
+    min-height: 100vh;
     background-color: var(--color-ink-950);
     color: var(--color-mist-100);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    /* Soft blue/red glow + Twilio-Console-style dot grid (top-right bias). */
     background-image:
-      radial-gradient(1100px 520px at 85% -10%, rgba(45, 212, 191, 0.1), transparent 60%),
-      radial-gradient(900px 480px at -10% 10%, rgba(56, 116, 255, 0.1), transparent 55%);
+      radial-gradient(960px 460px at 84% -8%, rgba(37, 99, 235, 0.13), transparent 62%),
+      radial-gradient(760px 420px at -8% 2%, rgba(242, 47, 70, 0.07), transparent 60%),
+      radial-gradient(rgba(37, 99, 235, 0.16) 1px, transparent 1.4px);
+    background-size:
+      auto,
+      auto,
+      22px 22px;
+    background-repeat: no-repeat, no-repeat, repeat;
     background-attachment: fixed;
   }
 
   ::selection {
-    background: rgba(45, 212, 191, 0.28);
+    background: rgba(37, 99, 235, 0.18);
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-signal-300);
+    outline: 2px solid var(--color-signal-400);
     outline-offset: 2px;
   }
 
@@ -99,7 +126,12 @@
   }
 
   .card {
-    @apply rounded-2xl border border-white/10 bg-ink-900/75 backdrop-blur;
+    border-radius: 1rem;
+    border: 1px solid #e3e9f2;
+    background-color: #ffffff;
+    box-shadow:
+      0 1px 2px rgba(16, 24, 40, 0.04),
+      0 18px 40px -28px rgba(16, 24, 40, 0.28);
   }
 
   .card-pad {
@@ -107,19 +139,42 @@
   }
 
   .eyebrow {
-    @apply text-xs font-semibold uppercase tracking-[0.18em] text-signal-300;
+    @apply text-[11px] font-semibold uppercase tracking-[0.16em];
+    color: #5b6b85;
   }
 
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-signal-400 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-signal-300 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    background-color: #2563eb;
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(37, 99, 235, 0.25);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background-color: #1d4ed8;
   }
 
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-sm font-semibold text-mist-100 transition-colors hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    border-color: #d5deec;
+    background-color: #ffffff;
+    color: #1b2740;
+  }
+
+  .btn-ghost:hover:not(:disabled) {
+    background-color: #f3f6fc;
+    border-color: #c3d0e3;
   }
 
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-alert-400/40 bg-alert-500/10 px-4 py-2.5 text-sm font-semibold text-alert-300 transition-colors hover:bg-alert-500/20 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    border-color: #f6b8b2;
+    background-color: #fff5f4;
+    color: #b42318;
+  }
+
+  .btn-danger:hover:not(:disabled) {
+    background-color: #fee9e7;
   }
 
   .btn-sm {
@@ -127,27 +182,109 @@
   }
 
   .field {
-    @apply w-full rounded-xl border border-white/10 bg-ink-950/70 px-3.5 py-2.5 text-sm text-mist-100 placeholder:text-mist-500 transition-colors focus:border-signal-400/70 focus:outline-none;
+    @apply w-full rounded-xl border px-3.5 py-2.5 text-sm transition-colors focus:outline-none;
+    border-color: #d5deec;
+    background-color: #ffffff;
+    color: #1b2740;
+  }
+
+  .field::placeholder {
+    color: #8a97ab;
+  }
+
+  .field:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  }
+
+  .field:disabled {
+    background-color: #f4f7fc;
   }
 
   .label {
-    @apply mb-1.5 block text-xs font-medium uppercase tracking-wider text-mist-400;
+    @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-wider;
+    color: #5b6b85;
   }
 
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-mist-300;
+    @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium;
+    border-color: #dfe6f0;
+    background-color: #f4f7fc;
+    color: #44546e;
   }
 
   .section-title {
-    @apply text-2xl font-semibold tracking-tight text-mist-50 sm:text-3xl;
+    @apply text-2xl font-bold tracking-[-0.025em] sm:text-3xl;
+    color: #0d122b;
   }
 
   .muted {
-    @apply text-sm leading-relaxed text-mist-400;
+    @apply text-sm leading-relaxed;
+    color: #5b6b85;
   }
 
   .tabular {
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Console chrome ------------------------------------------------------- */
+  .tw-topbar {
+    @apply sticky top-0 z-40 border-b backdrop-blur-xl;
+    border-color: #e4e9f2;
+    background-color: rgba(255, 255, 255, 0.92);
+  }
+
+  .tw-rail {
+    @apply sticky top-0 hidden h-screen shrink-0 flex-col items-center gap-1 border-r py-4 md:flex;
+    width: 68px;
+    border-color: #e4e9f2;
+    background-color: #ffffff;
+  }
+
+  .tw-rail-btn {
+    @apply relative grid h-11 w-11 place-items-center rounded-xl transition-colors;
+    color: #64748b;
+  }
+
+  .tw-rail-btn:hover {
+    background-color: #f3f6fc;
+    color: #1b2740;
+  }
+
+  .tw-rail-btn[aria-selected="true"],
+  .tw-rail-btn[aria-current="page"] {
+    background-color: #eef4ff;
+    color: #2563eb;
+  }
+
+  .tw-rail-btn[aria-selected="true"]::before,
+  .tw-rail-btn[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    left: -12px;
+    top: 9px;
+    bottom: 9px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background-color: #f22f46;
+  }
+
+  .tw-rail-badge {
+    @apply absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-bold;
+    background-color: #f22f46;
+    color: #ffffff;
+  }
+
+  .tw-title {
+    @apply text-[28px] font-extrabold leading-tight tracking-[-0.035em] sm:text-[34px];
+    color: #0d122b;
+  }
+
+  .hero-accent {
+    background-image: linear-gradient(92deg, #2563eb 0%, #4f46e5 55%, #1d4ed8 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
   }
 }
 

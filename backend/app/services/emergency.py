@@ -15,7 +15,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..enums import (
+    CONNECT_MODE_LABELS,
+    CONNECT_STATUS_LABELS,
     EMERGENCY_SIMULATION_NOTICE,
+    EmergencyConnectMode,
+    EmergencyConnectStatus,
     EscalationStatus,
     IncidentStatus,
 )
@@ -38,10 +42,25 @@ def create_emergency_incident(
     lat: float | None = None,
     lon: float | None = None,
     guidance: list[str] | None = None,
-    simulated: bool = True,
+    simulated: bool | None = None,
+    connect_mode: str = EmergencyConnectMode.SIMULATED,
     emit: Callable[[dict[str, Any]], None] | None = None,
 ) -> EmergencyIncident:
     now = utcnow()
+    mode = str(connect_mode or EmergencyConnectMode.SIMULATED)
+    if mode not in (
+        EmergencyConnectMode.TRANSFER,
+        EmergencyConnectMode.BRIDGE,
+        EmergencyConnectMode.SIMULATED,
+    ):
+        mode = EmergencyConnectMode.SIMULATED
+    # Simulated unless a live mode was explicitly selected.
+    is_simulated = (mode == EmergencyConnectMode.SIMULATED) if simulated is None else bool(simulated)
+    initial_connect_status = (
+        EmergencyConnectStatus.SIMULATED
+        if is_simulated
+        else EmergencyConnectStatus.PENDING
+    )
     incident = EmergencyIncident(
         call_id=call_id,
         conversation_id=conversation_id,
@@ -54,8 +73,11 @@ def create_emergency_incident(
         lon=lon,
         status=IncidentStatus.OPEN,
         escalation_status=EscalationStatus.SIMULATED_QUEUED,
-        simulated=simulated,
+        simulated=is_simulated,
         guidance=list(guidance or []),
+        connect_mode=mode,
+        connect_status=str(initial_connect_status),
+        connect_updated_at=now,
         created_at=now,
         updated_at=now,
     )
@@ -68,14 +90,20 @@ def create_emergency_incident(
         actor="agent",
         message=(
             f"Emergency incident created ({kind}); "
-            + ("simulated escalation queued" if simulated else "escalation queued")
+            + (
+                "simulated escalation queued"
+                if is_simulated
+                else f"live emergency connection mode: {mode}"
+            )
         ),
         payload={
             "kind": kind,
-            "simulated": simulated,
+            "simulated": is_simulated,
+            "connect_mode": mode,
+            "connect_status": str(initial_connect_status),
             "location_text": location_text,
             "guidance": list(guidance or []),
-            "notice": EMERGENCY_SIMULATION_NOTICE if simulated else "",
+            "notice": EMERGENCY_SIMULATION_NOTICE if is_simulated else "",
         },
         emit=emit,
     )
@@ -86,7 +114,7 @@ def create_emergency_incident(
         action="emergency_incident_created",
         resource_type="emergency_incident",
         resource_id=incident.id,
-        details={"kind": kind, "simulated": simulated},
+        details={"kind": kind, "simulated": is_simulated, "connect_mode": mode},
     )
     db.flush()
     return incident
@@ -195,13 +223,40 @@ def serialize_incident(incident: EmergencyIncident) -> dict[str, Any]:
         "status": incident.status,
         "escalation_status": incident.escalation_status,
         "simulated": incident.simulated,
-        "simulation_label": "SIMULATED ESCALATION" if incident.simulated else "LIVE ESCALATION",
+        "simulation_label": _simulation_label(incident),
+        "connect_mode": incident.connect_mode,
+        "connect_mode_label": CONNECT_MODE_LABELS.get(
+            incident.connect_mode, incident.connect_mode
+        ),
+        "connect_status": incident.connect_status,
+        "connect_status_label": CONNECT_STATUS_LABELS.get(
+            incident.connect_status, incident.connect_status
+        ),
+        "connect_destination_masked": _mask(incident.connect_destination),
+        "connected_at": isoformat_utc(incident.connected_at),
+        "connect_updated_at": isoformat_utc(incident.connect_updated_at),
         "guidance": incident.guidance or [],
         "acknowledged_by": incident.acknowledged_by,
         "created_at": isoformat_utc(incident.created_at),
         "updated_at": isoformat_utc(incident.updated_at),
         "closed_at": isoformat_utc(incident.closed_at),
     }
+
+
+def _simulation_label(incident: EmergencyIncident) -> str:
+    if incident.simulated:
+        return "SIMULATED ESCALATION"
+    mode = CONNECT_MODE_LABELS.get(incident.connect_mode, incident.connect_mode).upper()
+    status = CONNECT_STATUS_LABELS.get(incident.connect_status, incident.connect_status).upper()
+    return f"{mode} · {status}"
+
+
+def _mask(value: str | None) -> str:
+    if not value:
+        return ""
+    if len(value) <= 4:
+        return "****"
+    return "*" * (len(value) - 4) + value[-4:]
 
 
 def list_incidents(db: Session, *, status: str | None = None, limit: int = 100) -> list[EmergencyIncident]:

@@ -1,5 +1,65 @@
 # ONECALL — Development Log
 
+## 2026-12-23 — Live connections, directory routing, SMS information, Twilio-style console
+
+### Completed
+
+- **Live emergency connection (opt-in):** `connect_emergency_services` tool + `emergency_connect`
+  state machine; Conversation Relay `end` handoff with `handoffData` → `/twiml/connect-action`
+  serves `<Dial><Number>…` (transfer = reroute caller's live call) or places an outbound call on the
+  caller's behalf and joins both parties in a conference bridge (`/twiml/responder` token-protected
+  contextual announcement, `/voice/connect-status` callbacks, failure redirect to a 112 message,
+  hang-up cancels a ringing outbound leg). Incident `connect_mode`/`connect_status`/destination
+  (masked) exposed in the API and dashboard; simulated default unchanged.
+- **Contact directory & call routing:** `directory_contacts` + `call_routes` tables, alias-scored
+  lookup, `search_directory` / `route_call_to_contact` tools; transfer or outbound bridge via the
+  same handoff plumbing with `kind: "route"`; default `simulated` reads the stored number honestly;
+  ops API `GET /api/ops/directory`, `PATCH /api/ops/directory/{id}` (E.164 validated, audited),
+  `GET /api/ops/routes`. Seeded demo entries: GTBank Customer Support (Demo), Demo Telecom Customer
+  Care (Demo), Demo Health Clinic Yaba (Demo) with fictional `+1 555 01xx` numbers.
+- **SMS knowledge library:** `knowledge_sources` table, six demo recipes (Jollof Rice, Nigerian
+  Fried Rice, Egusi Soup, Pancakes, Beans Porridge, Tomato Stew) with summary + SMS body and
+  `send_information_sms` tool; scripted dialogue handles "I want to cook a meal" → choose → send,
+  direct requests, and reports delivery honestly (`sent` / `simulated` / `failed`); ops API
+  `GET /api/ops/knowledge`.
+- **Twilio REST via API Key:** new `app/twilio_rest.py`; `TWILIO_API_KEY` + `TWILIO_API_SECRET` +
+  `TWILIO_ACCOUNT_SID` now drive SMS, outbound bridge calls and live-mode eligibility; Auth Token
+  still required for `X-Twilio-Signature` validation.
+- **Console GUI redesigned to match the Twilio Console (1console.twilio.com):** light dotted canvas,
+  white rounded cards, deep-navy bold headings with blue-gradient accent, Twilio-red circular logo
+  mark, blue primary actions, Inter font, slim white icon rail with red active indicator for `/ops`
+  (Overview, Dispatch, Emergencies, Providers, Directory, Audit) plus white top bar; provider portal,
+  login pages, caller tracking and landing page restyled with the same theme; new Directory tab
+  (call routes, contact directory, SMS information library) and live-connection state on emergency
+  cards. Verified in Chromium via the in-app browser.
+- **Migration:** `8603f9bbc6bd_live_connections_and_sms_knowledge.py` (new tables/columns,
+  `server_default='simulated'` for existing rows). Dev SQLite DB was recreated from migrations
+  (`AUTO_CREATE_TABLES`-created databases lack `alembic_version`, so `alembic upgrade` on them fails —
+  fresh setup should run `alembic upgrade head` then `python -m app.seed`).
+- **Tests:** 145 passing (new: `test_emergency_connect.py` 9, `test_call_routing.py` 12,
+  `test_knowledge_sms.py` 8, API-key config test + tool registry now 23 tools). Frontend build passes.
+
+### Twilio configuration status
+
+- Received from the user: Twilio API Key SID + client secret (stored only in `backend/.env`, which
+  is git-ignored; shared in chat — rotate when convenient) and a test phone number
+  (+234 813 901 6512).
+- **Blocked on:** `TWILIO_ACCOUNT_SID` (AC…) — an API key cannot list accounts/numbers (Twilio
+  returns 70004), so no number can be inspected or webhook configured yet. `TWILIO_AUTH_TOKEN`
+  optional (needed for webhook signature validation). A public HTTPS/WSS tunnel (cloudflared/ngrok)
+  is also needed for Twilio to reach the local backend; none is installed yet.
+- Next once the Account SID arrives: list phone numbers, set `TWILIO_PHONE_NUMBER` + `PUBLIC_BASE_URL`
+  (tunnel), configure the number's voice webhook to `https://<tunnel>/twiml` via the Twilio API,
+  restart backend, place one test call; verify SMS with the verified caller ID rules of the account.
+
+### Known limitations (new)
+
+- Seeded directory entries and recipes are demo content (placeholder numbers, demo recipes); update
+  directory contacts before enabling live routing. The `(Demo)` placeholder numbers are in the
+  reserved +1 555 0100–0199 range and will not connect.
+- Without `TWILIO_AUTH_TOKEN`, webhook/WebSocket signature validation stays off (API keys cannot
+  validate signatures).
+
 ## 2026-12-22 — Initial implementation (Phase 1–4 vertical slices)
 
 Starting point: empty workspace (`C:\Users\user\Documents\Default Project\Future`). Tooling present:

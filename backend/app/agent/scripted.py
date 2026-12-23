@@ -13,12 +13,49 @@ from typing import Any
 
 from ..config import Settings
 from ..enums import EMERGENCY_SIMULATION_NOTICE, SERVICE_CATEGORY_MAP, SERVICE_LABELS, ServiceType
+from ..services import call_routing, knowledge
 from ..services.location import extract_safety_affirmation, geocode_text
 from . import rules
 from .rules import EmergencySignal
 from .tools import ToolContext, ToolError, execute_tool
 
 logger = logging.getLogger("onecall.scripted")
+
+# Words that signal the caller wants information sent by SMS.
+_INFO_TRIGGER_WORDS = (
+    "cook",
+    "cooking",
+    "recipe",
+    "recipes",
+    "ingredient",
+    "ingredients",
+    "how do i make",
+    "how to make",
+    "how do i prepare",
+    "how to prepare",
+    "meal",
+    "dish",
+    "what do i need to make",
+)
+_INFO_SEND_WORDS = ("send me", "text me", "sms me", "send it", "text it", "send the")
+# Explicit call-routing phrases (strong) vs. phrases that only count when a
+# directory contact is recognised in the same utterance (weak).
+_ROUTE_STRONG = (
+    "transfer me",
+    "transfer my call",
+    "connect me",
+    "put me through",
+    "customer support",
+    "customer care",
+    "call centre",
+    "call center",
+    "helpline",
+    "hotline",
+    "route my call",
+    "route me",
+)
+_ROUTE_WEAK = ("talk to", "talk with", "speak to", "speak with")
+_HUMAN_WORDS = ("human", "real person", "operator", "speak to someone")
 
 ACCEPTED_STATUSES = {
     "PROVIDER_ACCEPTED",
@@ -56,6 +93,20 @@ class ScriptedAgent:
         return execute_tool(ctx, name, arguments)
 
     # -- emergency ---------------------------------------------------------
+    def _first_aid(self, kind: str) -> str:
+        """Approved guidance without the 'call 112' line (used when connecting live)."""
+        lines = [
+            line
+            for line in rules.emergency_guidance(kind)
+            if rules.OFFICIAL_EMERGENCY_NUMBER not in line
+        ]
+        return " ".join(lines[:2])
+
+    def _connect_phrase(self, mode: str, label: str) -> str:
+        if mode == "transfer":
+            return f"I'm connecting you to {label} now. Please stay on the line."
+        return f"I'm calling {label} for you now and connecting them to you. Please stay on the line."
+
     def start_emergency(self, ctx: ToolContext, text: str, signal: EmergencySignal) -> str:
         state = ctx.state
         geo = geocode_text(text)
@@ -86,6 +137,21 @@ class ScriptedAgent:
         state["stage"] = "emergency_active"
         ctx.save_state(state)
 
+        live_mode = self.settings.resolved_emergency_connect_mode
+        label = self.settings.emergency_destination_label or "emergency services"
+
+        if live_mode != "simulated":
+            # Live emergency connection is configured: connect now when the
+            # location is already known, otherwise ask one essential question.
+            first_aid = self._first_aid(signal.kind)
+            prefix = f"{first_aid} " if first_aid else ""
+            if location.get("location_text"):
+                result = self._call(ctx, "connect_emergency_services", incident_id=incident["id"])
+                if result.get("requested"):
+                    return f"{prefix}{self._connect_phrase(result['mode'], result.get('label') or label)}"
+            return f"{prefix}I'm going to connect you to {label}. First, where are you right now?"
+
+        # Simulated escalation (default demo behaviour)
         guidance = rules.emergency_guidance(signal.kind)
         spoken = " ".join(guidance[:2])
         reply = f"{spoken} I've created a high-priority incident for our operations team. {EMERGENCY_SIMULATION_NOTICE}"
@@ -99,7 +165,11 @@ class ScriptedAgent:
         state = ctx.state
         kind = state.get("emergency_kind", "general")
         guidance = rules.emergency_guidance(kind)
+        live_mode = self.settings.resolved_emergency_connect_mode
+        label = self.settings.emergency_destination_label or "emergency services"
+
         geo = geocode_text(text)
+        captured_now = False
         if geo is not None and not state.get("emergency_has_location"):
             self._call(ctx, "capture_location", raw_text=text)
             self._call(ctx, "update_emergency_location", location_text=geo.location_text)
@@ -113,8 +183,33 @@ class ScriptedAgent:
                 "confirmed": True,
             }
             ctx.save_state(state)
+            captured_now = True
+
+        if live_mode != "simulated":
+            state = ctx.state
+            first_aid = self._first_aid(kind)
+            prefix = f"{first_aid} " if first_aid else ""
+            if state.get("emergency_connect_requested"):
+                return f"{prefix}Please stay on the line with {label}.".strip()
+            result = self._call(ctx, "connect_emergency_services")
+            loc_text = (ctx.state.get("location") or {}).get("location_text", "")
+            recorded = (
+                f"Thank you. I've recorded your location as {loc_text} and our operations team can see it. "
+                if captured_now and loc_text
+                else ""
+            )
+            if result.get("requested"):
+                return f"{recorded}{prefix}{self._connect_phrase(result['mode'], result.get('label') or label)}"
             return (
-                f"Thank you. I've recorded your location as {geo.location_text} and our operations team can see it. "
+                f"{recorded}{prefix}Please call {rules.OFFICIAL_EMERGENCY_NUMBER} directly now. "
+                f"{EMERGENCY_SIMULATION_NOTICE}"
+            )
+
+        # Simulated escalation (default demo behaviour)
+        if captured_now:
+            loc_text = state.get("location", {}).get("location_text", geo.location_text if geo else "your area")
+            return (
+                f"Thank you. I've recorded your location as {loc_text} and our operations team can see it. "
                 f"{guidance[0]} {EMERGENCY_SIMULATION_NOTICE}"
             )
         normalized = rules._normalize(text)
@@ -146,6 +241,82 @@ class ScriptedAgent:
                 "Healthcare booking isn't available yet, so this is demo information only."
             )
         return "That service isn't available in this demo yet."
+
+    # -- SMS information library (recipes, etc.) ----------------------------
+    def _looks_like_info_request(self, ctx: ToolContext, text: str) -> bool:
+        normalized = rules._normalize(text)
+        if any(word in normalized for word in _INFO_TRIGGER_WORDS):
+            return True
+        lookup = knowledge.lookup_knowledge(ctx.db, text)
+        if lookup["matched"] is None:
+            return False
+        if any(word in normalized for word in _INFO_SEND_WORDS):
+            return True
+        # A bare dish name ("jollof rice") should also fetch its recipe.
+        return not rules.detect_services(text) and len(normalized.split()) <= 5
+
+    def _handle_info(self, ctx: ToolContext, text: str, *, awaiting_topic: bool = False) -> str:
+        result = self._call(ctx, "send_information_sms", query=text)
+        state = ctx.state
+        if result.get("found"):
+            state["flow"] = None
+            state["stage"] = None
+            ctx.save_state(state)
+            return self._info_reply(result)
+        candidates = list(result.get("candidates") or [])
+        if candidates:
+            state["flow"] = "info"
+            state["stage"] = "awaiting_topic"
+            ctx.save_state(state)
+            if len(candidates) > 1:
+                titles = ", ".join(candidates[:-1]) + f" or {candidates[-1]}"
+            else:
+                titles = candidates[0]
+            lead = "I don't have that one yet." if awaiting_topic else "I can text you a recipe."
+            return f"{lead} I have {titles}. Which one would you like?"
+        state["flow"] = None
+        state["stage"] = None
+        ctx.save_state(state)
+        return "I don't have information about that yet."
+
+    @staticmethod
+    def _info_reply(result: dict) -> str:
+        title = result.get("title") or "that"
+        delivery = result.get("delivery")
+        summary = (result.get("summary") or "").strip()
+        if delivery == "sent":
+            return f"Done — I've texted you the {title} recipe with the ingredients and steps. Enjoy!"
+        if delivery == "failed":
+            return f"I couldn't send the text just now, but here are the ingredients for {title}: {summary}."
+        return (
+            "SMS delivery isn't connected in this demo, so I can't text it yet — "
+            f"but here are the ingredients for {title}: {summary}."
+        )
+
+    # -- call routing to directory contacts --------------------------------
+    @staticmethod
+    def _route_intent(text: str) -> str | None:
+        normalized = rules._normalize(text)
+        if any(word in normalized for word in _HUMAN_WORDS):
+            return None
+        if any(phrase in normalized for phrase in _ROUTE_STRONG):
+            return "strong"
+        if any(phrase in normalized for phrase in _ROUTE_WEAK):
+            return "weak"
+        return None
+
+    def _route_to_contact(self, ctx: ToolContext, contact: dict) -> str:
+        result = self._call(ctx, "route_call_to_contact", contact_id=contact["id"])
+        label = result.get("label") or contact.get("display_name") or "that line"
+        if result.get("requested"):
+            return self._connect_phrase(result["mode"], label)
+        numbers = contact.get("phone_numbers") or []
+        number_phrase = f" Their number is {numbers[0]}." if numbers else ""
+        demo_phrase = " (demo entry)" if contact.get("is_demo") else ""
+        return (
+            f"I found {label} in the directory{demo_phrase}. Live call routing isn't enabled in this demo, "
+            f"so I can't transfer your call.{number_phrase}"
+        )
 
     # -- service workflow --------------------------------------------------
     def start_service(self, ctx: ToolContext, text: str, service_type: str) -> str:
@@ -474,6 +645,25 @@ class ScriptedAgent:
         flow = state.get("flow")
         stage = state.get("stage")
 
+        if flow == "info" and stage == "awaiting_topic":
+            return self._handle_info(ctx, text, awaiting_topic=True)
+
+        # Directory call routing ("transfer me to GTBank customer support").
+        route_intent = self._route_intent(text)
+        if route_intent is not None:
+            matches = call_routing.find_contacts(ctx.db, text)
+            if matches:
+                return self._route_to_contact(ctx, matches[0])
+            if route_intent == "strong":
+                return (
+                    "I couldn't find that organisation in the contact directory. I can route calls to the "
+                    "businesses listed there — for example GTBank customer support (demo entry)."
+                )
+
+        # SMS information requests ("I want to cook a meal", "text me the jollof recipe").
+        if self._looks_like_info_request(ctx, text):
+            return self._handle_info(ctx, text)
+
         if flow == "service":
             if stage == "awaiting_safety":
                 return self._awaiting_safety(ctx, text)
@@ -514,8 +704,9 @@ class ScriptedAgent:
 
         if any(p in normalized for p in ("what can you do", "how does this work", "what services", "help me understand")):
             return (
-                "ONECALL finds and books local services with one call. I can arrange a mechanic or towing for a "
-                "breakdown, or an electrician, plumber, or technician for your home. What do you need help with?"
+                "ONECALL finds and books local services with one call: mechanics, towing, electricians, plumbers and "
+                "technicians. I can also transfer you to a business in my directory, or text you a recipe with its "
+                "ingredients. What do you need?"
             )
 
         if any(p in normalized for p in ("human", "real person", "operator", "speak to someone")):

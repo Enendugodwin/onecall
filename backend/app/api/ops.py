@@ -20,15 +20,19 @@ from ..models import (
     AuditEvent,
     Booking,
     Call,
+    CallRoute,
     Conversation,
+    DirectoryContact,
     DispatchEvent,
     EmergencyIncident,
+    KnowledgeSource,
     Provider,
     ProviderOffer,
     User,
 )
-from ..services import dispatch, emergency
+from ..services import call_routing, dispatch, emergency, knowledge
 from ..services.audit import record_audit
+from ..services.dispatch import DispatchError
 from ..services.providers import provider_to_dict
 from ..timeutil import isoformat_utc, utcnow
 from .deps import get_ctx, get_db, require_roles
@@ -48,6 +52,14 @@ class CloseIncidentRequest(BaseModel):
 
 class VerificationUpdate(BaseModel):
     status: str
+
+
+class DirectoryContactUpdate(BaseModel):
+    display_name: str | None = Field(default=None, max_length=180)
+    department: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=600)
+    phone_numbers: list[str] | None = None
+    active: bool | None = None
 
 
 @router.get("/overview")
@@ -91,6 +103,10 @@ def overview(db: Session = Depends(get_db), user: User = Depends(_ops)):
             Provider.verification_status == VerificationStatus.VERIFIED,
         ),
         "providers_total": count(Provider),
+        "active_routes": count(
+            CallRoute,
+            CallRoute.status.in_(("requested", "dialing", "connected")),
+        ),
         "generated_at": isoformat_utc(now),
     }
 
@@ -310,6 +326,79 @@ def list_audit(
             for e in events
         ]
     }
+
+
+# ---------------------------------------------------------------------------
+# Contact directory, call routes and SMS knowledge library
+# ---------------------------------------------------------------------------
+@router.get("/directory")
+def list_directory(db: Session = Depends(get_db), user: User = Depends(_ops)):
+    contacts = db.execute(select(DirectoryContact).order_by(DirectoryContact.display_name.asc())).scalars().all()
+    return {"contacts": [call_routing.serialize_contact(c) for c in contacts]}
+
+
+@router.patch("/directory/{contact_id}")
+def update_directory_contact(
+    contact_id: str,
+    payload: DirectoryContactUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(_ops),
+):
+    contact = db.get(DirectoryContact, contact_id)
+    if contact is None:
+        raise DispatchError("contact_not_found", "Directory contact not found", 404)
+    if payload.phone_numbers is not None:
+        numbers = [n.strip() for n in payload.phone_numbers if n and n.strip()]
+        if not numbers or not call_routing.valid_phone_numbers(numbers):
+            raise DispatchError(
+                "invalid_phone_numbers",
+                "phone_numbers must contain E.164 numbers such as +2348012345678",
+                422,
+            )
+        contact.phone_numbers = numbers
+    if payload.display_name is not None and payload.display_name.strip():
+        contact.display_name = payload.display_name.strip()
+    if payload.department is not None:
+        contact.department = payload.department.strip()
+    if payload.description is not None:
+        contact.description = payload.description
+    if payload.active is not None:
+        contact.active = bool(payload.active)
+    contact.updated_at = utcnow()
+    record_audit(
+        db,
+        actor_type=user.role,
+        actor_id=user.id,
+        action="directory_contact_updated",
+        resource_type="directory_contact",
+        resource_id=contact.id,
+        details={
+            "phone_numbers_changed": payload.phone_numbers is not None,
+            "active": contact.active,
+        },
+    )
+    get_ctx(request).emit({"type": "directory.updated", "contact_id": contact.id})
+    db.flush()
+    return call_routing.serialize_contact(contact)
+
+
+@router.get("/routes")
+def list_routes(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    user: User = Depends(_ops),
+):
+    routes = db.execute(
+        select(CallRoute).order_by(CallRoute.created_at.desc()).limit(limit)
+    ).scalars().all()
+    return {"routes": [call_routing.serialize_route(r) for r in routes]}
+
+
+@router.get("/knowledge")
+def list_knowledge(db: Session = Depends(get_db), user: User = Depends(_ops)):
+    entries = db.execute(select(KnowledgeSource).order_by(KnowledgeSource.title.asc())).scalars().all()
+    return {"entries": [knowledge.serialize_knowledge(e) for e in entries]}
 
 
 def _mask(phone: str) -> str:

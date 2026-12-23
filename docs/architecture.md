@@ -23,10 +23,12 @@ flowchart LR
         Orch["agent/orchestrator.py<br/>emergency rules → dialogue → truth guard"]
         LLM["agent/llm_agent.py<br/>OpenAI-compatible tool calling"]
         Scripted["agent/scripted.py<br/>labelled local adapter"]
-        Tools["agent/tools.py<br/>19 validated tools"]
+        Tools["agent/tools.py<br/>23 validated tools"]
         Dispatch["services/dispatch.py<br/>state machine · offers · fallback"]
         Providers["services/providers.py<br/>PostGIS / haversine search"]
-        Emergency["services/emergency.py<br/>simulated escalation"]
+        Emergency["services/emergency.py + emergency_connect.py<br/>incidents · simulated / live connect"]
+        Routing["services/call_routing.py<br/>contact directory · call transfer / bridge"]
+        Know["services/knowledge.py<br/>SMS information library"]
         Notify["services/notifications.py<br/>Twilio SMS / simulated"]
         Hub["events.py<br/>in-process EventHub"]
     end
@@ -40,6 +42,8 @@ flowchart LR
     Tools --> Dispatch
     Tools --> Providers
     Tools --> Emergency
+    Tools --> Routing
+    Tools --> Know
     Dispatch --> Notify
     Tools --> Notify
 
@@ -77,15 +81,22 @@ onecall/
 │   │   │   ├── providers.py   PostGIS/haversine discovery, eligibility, ranking, quotes
 │   │   │   ├── dispatch.py    booking state machine, offers, fallback, tracking, serialisation
 │   │   │   ├── emergency.py   incidents, simulated escalation, acknowledge/close
+│   │   │   ├── emergency_connect.py  live emergency connection state (requested→dialing→connected→…)
+│   │   │   ├── call_routing.py       contact directory lookup + routed-call state machine
+│   │   │   ├── knowledge.py   SMS information library (recipes, ingredients, steps)
 │   │   │   ├── location.py    Lagos gazetteer geocoding
-│   │   │   ├── notifications.py  Twilio SMS / simulated sender, message templates
+│   │   │   ├── notifications.py  Twilio SMS (Auth Token or API key) / simulated sender, templates
 │   │   │   └── audit.py       append-only audit events
 │   │   ├── voice/
 │   │   │   ├── twiml.py       <Connect><ConversationRelay> TwiML builders
-│   │   │   └── signatures.py  X-Twilio-Signature validation (HTTP + WebSocket)
+│   │   │   ├── signatures.py  X-Twilio-Signature validation (HTTP + WebSocket)
+│   │   │   ├── handoff_flow.py  execute transfers / outbound bridges, responder TwiML, status callbacks
+│   │   │   ├── emergency_twiml.py  Dial / Conference / Say TwiML builders
+│   │   │   └── emergency_connector.py  Twilio REST telephony client (calls.create / calls.update)
+│   │   ├── twilio_rest.py     Twilio REST client factory (API Key or Auth Token)
 │   │   └── api/               auth, provider, ops, caller, voice, relay, health routers
-│   ├── alembic/               migrations (initial schema; enables PostGIS on PostgreSQL)
-│   ├── tests/                 115 pytest tests (unit, integration, API, WebSocket, E2E)
+│   ├── alembic/               migrations (initial schema + live connections/routing/knowledge)
+│   ├── tests/                 145 pytest tests (unit, integration, API, WebSocket, E2E)
 │   ├── Dockerfile
 │   ├── requirements.txt / requirements-dev.txt
 │   └── pytest.ini
@@ -252,7 +263,11 @@ caller text ──► record conversation event
 | `track_service_request` | Truthful current status from the database |
 | `cancel_service_request` | Cancel an open booking (cancels open offers, notifies caller) |
 | `notify_caller` | Send SMS via Twilio or the recorded simulated sender |
-| `create_emergency_incident` / `update_emergency_location` | High-priority simulated incident |
+| `create_emergency_incident` / `update_emergency_location` | High-priority incident (live or simulated depending on configuration) |
+| `connect_emergency_services` | Live emergency connection: request a handoff to reroute the caller (`transfer`) or call the emergency destination on the caller's behalf (`bridge`). In simulated mode reports `requested=false` and places no call. |
+| `search_directory` | Find a business / customer-support line in the contact directory (e.g. "GTBank customer support") |
+| `route_call_to_contact` | Transfer or bridge the caller to a directory contact when call routing is live; simulated mode reads the stored number instead |
+| `send_information_sms` | Look up a stored knowledge entry (recipe) and SMS it to the caller; returns truthful delivery status (`sent` / `simulated` / `failed`) |
 | `escalate_to_human` | Queue a human escalation event for the operations dashboard |
 
 ## 7. Voice integration (Twilio Conversation Relay)
@@ -303,6 +318,47 @@ URL, gives full control over latency and state, and leaves the door open to wrap
   escalation event is queued, and the incident appears live in the operations dashboard where an
   operator can acknowledge and close it.
 - No fake emergency calling is implemented. Real integration would require agency/telecom agreements.
+- Live modes are opt-in (`EMERGENCY_CONNECT_MODE=transfer|bridge` + `EMERGENCY_DESTINATION_NUMBERS`
+  + Twilio REST credentials + `TWILIO_PHONE_NUMBER`); otherwise the workflow stays simulated.
+
+### Live emergency connection (`transfer` / outbound `bridge`)
+
+When live mode is configured, the incident is created with `simulated=false` and `connect_mode` set.
+After the caller's location is known (or immediately if the first utterance includes it, or on the
+next caller turn otherwise) the scripted emergency workflow calls `connect_emergency_services`:
+
+1. `emergency_connect.request_connect` sets `connect_status=requested` and the tool stores
+   `pending_handoff = {"kind":"emergency","incident_id","mode"}` in conversation state.
+2. The relay sends the spoken reply, then sends the Conversation Relay
+   `{"type":"end","handoffData":"…"}` message. Twilio returns control to
+   `POST /twiml/connect-action`, which parses `HandoffData` (`handoff_flow.execute_handoff`).
+3. **transfer** → incident `dialing`, responds `<Dial action=…><Number>dest1</Number>…</Dial>`
+   (TwiML `callerId` = ONECALL number, tries destinations in order, 25 s timeout). No REST call is
+   needed to reroute the caller's leg.
+4. **bridge** → ONECALL calls `calls.create(to=dest, from_=TWILIO_PHONE_NUMBER,
+   url=/twiml/responder?kind=emergency&id=…&token=…, status_callback=/voice/connect-status?…)`, stores
+   the outbound SID, and holds the caller in a conference room `onecall_<incident>` (`<Dial><Conference
+   startConferenceOnEnter endConferenceOnExit>`). The responder hears a short context announcement
+   (caller description + location) and joins the same room.
+5. `/twiml/dial-action` (caller leg end) and `/voice/connect-status` (outbound leg) update the incident
+   to `connected` / `completed` / `failed` / `cancelled`. On failure the caller is redirected to a
+   message telling them to call 112 directly, and a ringing outbound leg is cancelled when the caller
+   hangs up. `GET /api/ops/incidents` exposes `connect_mode`, `connect_status`, `connect_status_label`,
+   `connect_destination_masked`, `connected_at`; the ops dashboard shows live-connection chips and the
+   detail line. Every transition writes a `dispatch_events` row.
+
+### Directory call routing & SMS knowledge
+
+- **Contact directory** (`directory_contacts`): alias-scored lookup (`search_directory`). Seeded
+  entries are explicitly demo entries with fictional `+1 555 01xx` numbers; operators can update
+  numbers/active state through `PATCH /api/ops/directory/{id}`.
+- **Call routing** (`call_routes`): `route_call_to_contact` reuses the same handoff plumbing with
+  `handoffData = {"kind":"route","route_id","mode"}` and `CALL_ROUTING_MODE=transfer|bridge`. In
+  `simulated` mode (default) no route is created and the agent honestly reads the stored number.
+- **Knowledge library** (`knowledge_sources`): six demo recipes with keyword scoring, a voice-friendly
+  ingredient `summary` and an SMS body labelled `[ONECALL demo info]`. `send_information_sms` sends
+  via the configured SMS sender and returns the true `delivery` status; the agent reports it honestly
+  (simulated/failed → reads the summary rather than claiming a text arrived).
 
 ## 8. Real-time updates
 
@@ -320,7 +376,7 @@ horizontal scaling would replace the hub with Redis pub/sub or PostgreSQL `LISTE
 | `/` | Callers / judges | Value proposition, illustrative call flow, service catalogue with live demo-provider counts, trust rules, booking lookup, portal links |
 | `/track/[id]` | Caller (capability URL from SMS) | Live status, ETA, provider, quote, event timeline, self-service cancel while eligible |
 | `/provider` | Providers | Login, profile + services, availability switch, incoming offers with live countdown, accept (ETA) / decline, active jobs with next-step status buttons, history |
-| `/ops` | Admin / operations | Overview stats, live & recent calls, dispatch activity, booking list + detail with offers/timeline/cancel, emergency incidents (clearly labelled simulated) with acknowledge/close, provider directory with verification actions, audit trail |
+| `/ops` | Admin / operations | Overview stats, live & recent calls, dispatch activity, booking list + detail with offers/timeline/cancel, emergency incidents (simulated or live-connection state, acknowledge/close), provider directory with verification actions, **Directory tab** (call routes, contact directory, SMS knowledge library), audit trail |
 
 All data is fetched from the real backend; there are no hardcoded dashboard values. Design tokens
 live in `src/app/globals.css` (dark navy `ink` palette, `signal` teal accent, `warn`/`alert` tones).
@@ -338,6 +394,8 @@ live in `src/app/globals.css` (dark navy `ink` palette, `signal` teal accent, `w
 | Gazetteer geocoding | Deterministic, offline, testable Lagos demo locations; swap for a real geocoder in production |
 | Money in integer minor units (kobo) | No floating-point money bugs |
 | Single worker, in-process hub | Simplest reliable deployment on a small VPS; documented scaling path |
+| Live emergency/routing via Conversation Relay `end` handoff + token-protected action endpoints | Rerouting the caller's leg needs no REST call; only outbound bridge legs use `calls.create`; TwiML callbacks are stateless (entity id + HMAC token) and survive restarts. Live modes are opt-in; default stays simulated. |
+| Knowledge + directory in the database, seeded as labelled demo data | Honest defaults; operators can update directory numbers/active state via the ops API without code changes |
 
 ## 11. Adding a new service category
 

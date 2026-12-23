@@ -178,3 +178,47 @@ EMERGENCY_SIMULATION_NOTICE = (
     "This is a simulated escalation for the demo; ONECALL has not contacted "
     "any emergency service."
 )
+
+
+# --- Emergency connection (live transfer / outbound bridge) -------------------
+class EmergencyConnectMode(StrEnum):
+    SIMULATED = "simulated"
+    TRANSFER = "transfer"
+    BRIDGE = "bridge"
+
+
+class EmergencyConnectStatus(StrEnum):
+    SIMULATED = "simulated"  # demo only; nobody outside ONECALL was contacted
+    PENDING = "pending"  # live mode: incident created, waiting for caller location
+    REQUESTED = "requested"  # voice agent requested the handoff
+    DIALING = "dialing"  # transfer dial / outbound call in progress
+    CONNECTED = "connected"  # responder answered and is bridged with the caller
+    COMPLETED = "completed"  # the live emergency call finished
+    FAILED = "failed"  # destination could not be reached
+    CANCELLED = "cancelled"  # caller hung up before the call connected
+
+
+CONNECT_MODE_LABELS: dict[str, str] = {
+    EmergencyConnectMode.SIMULATED: "Simulated escalation",
+    EmergencyConnectMode.TRANSFER: "Live call transfer",
+    EmergencyConnectMode.BRIDGE: "Live callback bridge",
+}
+
+CONNECT_STATUS_LABELS: dict[str, str] = {
+    EmergencyConnectStatus.SIMULATED: "Simulated — no external call",
+    EmergencyConnectStatus.PENDING: "Awaiting caller location",
+    EmergencyConnectStatus.REQUESTED: "Connection requested",
+    EmergencyConnectStatus.DIALING: "Dialing destination",
+    EmergencyConnectStatus.CONNECTED: "Connected",
+    EmergencyConnectStatus.COMPLETED: "Call completed",
+    EmergencyConnectStatus.FAILED: "Connection failed",
+    EmergencyConnectStatus.CANCELLED: "Connection cancelled",
+}
+
+CONNECT_TERMINAL_STATUSES: frozenset[str] = frozenset(
+    {
+        EmergencyConnectStatus.COMPLETED,
+        EmergencyConnectStatus.FAILED,
+        EmergencyConnectStatus.CANCELLED,
+    }
+)

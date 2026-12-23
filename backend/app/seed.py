@@ -19,7 +19,7 @@ from .enums import (
     SERVICE_CATEGORY_MAP,
     VerificationStatus,
 )
-from .models import Base, Provider, ProviderService, User
+from .models import Base, DirectoryContact, KnowledgeSource, Provider, ProviderService, User
 from .security import hash_password
 
 logger = logging.getLogger("onecall.seed")
@@ -159,9 +159,170 @@ DEMO_PROVIDERS: list[dict] = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Demo contact directory (for call routing)
+# ---------------------------------------------------------------------------
+# +1 555 0100-0199 is a reserved fictional range: these placeholders are not
+# real numbers. Update an entry's phone numbers before enabling live routing.
+DEMO_CONTACTS: list[dict] = [
+    {
+        "display_name": "GTBank Customer Support (Demo)",
+        "organization": "Guaranty Trust Bank",
+        "department": "Customer Support",
+        "category": "business_support",
+        "description": (
+            "Demo directory entry. The stored number is a fictional placeholder "
+            "(+1 555 0100-0199 is reserved for fiction). Replace it with GTBank's official "
+            "customer care line before enabling live call routing."
+        ),
+        "aliases": [
+            "gtbank",
+            "gt bank",
+            "gtb",
+            "gtworld",
+            "guaranty trust",
+            "guaranty trust bank",
+            "gtbank customer support",
+            "gtbank customer care",
+        ],
+        "phone_numbers": ["+15550100117"],
+        "country": "NG",
+        "is_demo": True,
+        "active": True,
+    },
+    {
+        "display_name": "Demo Telecom Customer Care (Demo)",
+        "organization": "Demo Telecom",
+        "department": "Customer Care",
+        "category": "business_support",
+        "description": "Demo telecom customer care entry using a fictional placeholder number.",
+        "aliases": ["demo telecom", "telecom customer care", "my network provider", "network customer care"],
+        "phone_numbers": ["+15550100118"],
+        "country": "NG",
+        "is_demo": True,
+        "active": True,
+    },
+    {
+        "display_name": "Demo Health Clinic, Yaba (Demo)",
+        "organization": "Demo Health Clinic",
+        "department": "Appointments",
+        "category": "health",
+        "description": "Demo clinic entry for directory routing and information examples.",
+        "aliases": ["demo health clinic", "clinic in yaba", "health clinic", "clinic appointment"],
+        "phone_numbers": ["+15550100119"],
+        "country": "NG",
+        "is_demo": True,
+        "active": True,
+    },
+]
+
+# ---------------------------------------------------------------------------
+# Demo SMS knowledge library (recipes — demonstration content only)
+# ---------------------------------------------------------------------------
+DEMO_KNOWLEDGE: list[dict] = [
+    {
+        "slug": "jollof-rice",
+        "title": "Jollof Rice",
+        "category": "recipe",
+        "keywords": ["jollof", "jollof rice", "party jollof", "jollof recipe"],
+        "summary": "long-grain rice, ripe tomatoes, red bell pepper, scotch bonnet, onions, tomato paste, vegetable oil, chicken stock, curry powder, thyme, bay leaves, salt, ginger and garlic",
+        "sms_body": (
+            "Jollof Rice (serves 4). Ingredients: 2 cups long-grain rice; 4 tomatoes; 1 red bell pepper; "
+            "1 scotch bonnet; 2 onions; 2 tbsp tomato paste; 1/3 cup vegetable oil; 2 cups chicken stock; "
+            "1 tsp each curry powder, thyme and salt; 1 bay leaf; ginger and garlic. Steps: 1) Blend tomatoes, "
+            "pepper, scotch bonnet and one onion. 2) Fry tomato paste in oil for 3 minutes, add the blend and "
+            "fry 10-15 minutes until thick. 3) Stir in stock, spices and rinsed rice. 4) Cover and steam on low "
+            "heat for 25-30 minutes. 5) Fluff and serve."
+        ),
+        "is_demo": True,
+        "active": True,
+    },
+    {
+        "slug": "fried-rice",
+        "title": "Nigerian Fried Rice",
+        "category": "recipe",
+        "keywords": ["fried rice", "fried rice recipe"],
+        "summary": "long-grain rice, mixed vegetables, liver or chicken, onions, curry powder, thyme, vegetable oil, stock and seasoning",
+        "sms_body": (
+            "Nigerian Fried Rice (serves 4). Ingredients: 2 cups long-grain rice; 1 cup mixed vegetables; "
+            "150g liver or chicken; 1 onion; 1 tsp curry powder; 1/2 tsp thyme; 3 tbsp vegetable oil; "
+            "1 cup stock; salt and seasoning. Steps: 1) Cook rice until just tender, drain and spread to cool. "
+            "2) Stir-fry diced onion, meat and vegetables in oil for 4-5 minutes. 3) Add rice, curry, thyme, "
+            "stock and seasoning; stir-fry 3-5 minutes and serve hot."
+        ),
+        "is_demo": True,
+        "active": True,
+    },
+    {
+        "slug": "egusi-soup",
+        "title": "Egusi Soup",
+        "category": "recipe",
+        "keywords": ["egusi", "egusi soup", "melon soup", "egusi recipe"],
+        "summary": "ground melon seeds (egusi), palm oil, beef or stockfish, leafy greens, onions, pepper, ground crayfish, seasoning cubes and salt",
+        "sms_body": (
+            "Egusi Soup (serves 4). Ingredients: 1.5 cups ground melon seeds (egusi); 1/3 cup palm oil; "
+            "300g beef or stockfish; 2 cups washed leafy greens; 1 onion; 1 scotch bonnet; 2 tbsp ground "
+            "crayfish; 2 seasoning cubes; salt. Steps: 1) Blend egusi with onion and a little water into a "
+            "paste. 2) Heat palm oil, add the paste and fry 8-10 minutes in small lumps. 3) Add stock, meat, "
+            "pepper, crayfish and seasoning; simmer 10 minutes. 4) Stir in leafy greens and cook 3 minutes. "
+            "Serve with a swallow or rice."
+        ),
+        "is_demo": True,
+        "active": True,
+    },
+    {
+        "slug": "pancakes",
+        "title": "Pancakes",
+        "category": "recipe",
+        "keywords": ["pancake", "pancakes", "pancake recipe"],
+        "summary": "flour, eggs, milk, sugar, baking powder, a pinch of salt, butter and vanilla",
+        "sms_body": (
+            "Pancakes (about 8). Ingredients: 1 cup flour; 2 eggs; 3/4 cup milk; 2 tbsp sugar; "
+            "2 tsp baking powder; 1/2 tsp salt; 2 tbsp melted butter; 1 tsp vanilla. Steps: 1) Whisk flour, "
+            "sugar, baking powder and salt. 2) Beat in eggs, milk, butter and vanilla until smooth. "
+            "3) Scoop onto a lightly oiled hot pan and cook each side 1-2 minutes until golden."
+        ),
+        "is_demo": True,
+        "active": True,
+    },
+    {
+        "slug": "beans-porridge",
+        "title": "Beans Porridge",
+        "category": "recipe",
+        "keywords": ["beans", "bean porridge", "beans porridge", "ewa", "ewa riro", "beans recipe"],
+        "summary": "brown or black-eyed beans, onions, palm oil, tomatoes, pepper, crayfish, stock, salt and seasoning",
+        "sms_body": (
+            "Beans Porridge (serves 4). Ingredients: 2 cups brown or black-eyed beans; 1 onion; "
+            "3 tbsp palm oil; 2 tomatoes; 1 scotch bonnet; 2 tbsp ground crayfish; 2 cups stock; "
+            "1 seasoning cube; salt. Steps: 1) Soak beans 4 hours, rinse, then boil until soft (about 40-50 "
+            "minutes). 2) Blend tomatoes, pepper and onion; cook in palm oil for 8 minutes. 3) Add the beans, "
+            "stock, crayfish, seasoning and salt. 4) Simmer on low heat 10-15 minutes until thick."
+        ),
+        "is_demo": True,
+        "active": True,
+    },
+    {
+        "slug": "tomato-stew",
+        "title": "Tomato Stew",
+        "category": "recipe",
+        "keywords": ["tomato stew", "obe ata", "stew recipe", "tomato stew recipe"],
+        "summary": "tomatoes, red bell pepper, scotch bonnet, onions, tomato paste, vegetable oil, chicken stock, thyme, curry powder and salt",
+        "sms_body": (
+            "Tomato Stew (serves 4). Ingredients: 6 tomatoes; 2 red bell peppers; 1 scotch bonnet; "
+            "2 onions; 2 tbsp tomato paste; 1/2 cup vegetable oil; 1 cup chicken stock; 1/2 tsp each thyme, "
+            "curry powder and salt. Steps: 1) Blend tomatoes, peppers and one onion. 2) Fry tomato paste in "
+            "oil for 3 minutes, add the blend and fry 15-20 minutes until the oil separates. 3) Add stock, "
+            "spices and sliced onion; simmer 10 minutes. Serve with rice, yam or potatoes."
+        ),
+        "is_demo": True,
+        "active": True,
+    },
+]
+
+
 def seed_demo(db: Session, settings: Settings) -> dict:
-    """Create demo providers and login accounts if they do not exist yet."""
-    created = {"providers": 0, "users": 0}
+    """Create demo providers, directory contacts, knowledge entries and logins if missing."""
+    created = {"providers": 0, "users": 0, "contacts": 0, "knowledge": 0}
     password_hash = hash_password(settings.demo_password)
 
     def ensure_user(email: str, role: str, display_name: str, provider_id: str | None = None) -> None:
@@ -225,6 +386,23 @@ def seed_demo(db: Session, settings: Settings) -> dict:
             spec["business_name"],
             provider_id=provider.id,
         )
+
+    for contact_spec in DEMO_CONTACTS:
+        existing_contact = db.execute(
+            select(DirectoryContact).where(DirectoryContact.display_name == contact_spec["display_name"])
+        ).scalar_one_or_none()
+        if existing_contact is None:
+            db.add(DirectoryContact(**contact_spec))
+            created["contacts"] += 1
+
+    for knowledge_spec in DEMO_KNOWLEDGE:
+        existing_entry = db.execute(
+            select(KnowledgeSource).where(KnowledgeSource.slug == knowledge_spec["slug"])
+        ).scalar_one_or_none()
+        if existing_entry is None:
+            db.add(KnowledgeSource(**knowledge_spec))
+            created["knowledge"] += 1
+
     db.flush()
     return created
 
@@ -241,7 +419,8 @@ def main() -> None:  # pragma: no cover - CLI entry point
     print(
         "Seed complete:",
         result,
-        f"(total demo providers configured: {len(DEMO_PROVIDERS)})",
+        f"(total demo providers configured: {len(DEMO_PROVIDERS)}, "
+        f"directory contacts: {len(DEMO_CONTACTS)}, knowledge entries: {len(DEMO_KNOWLEDGE)})",
     )
 
 

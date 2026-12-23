@@ -84,9 +84,12 @@ export function ProviderPortal() {
 function PortalFrame({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="border-b border-white/[0.07] bg-ink-950/80 backdrop-blur-xl">
+      <header className="tw-topbar">
         <div className="container-page flex h-16 items-center justify-between gap-4">
-          <Brand />
+          <div className="flex items-center gap-3">
+            <Brand />
+            <span className="chip hidden sm:inline-flex">Provider portal</span>
+          </div>
           <div className="flex items-center gap-2">
             <Link href="/" className="btn-ghost btn-sm">
               Home
@@ -211,12 +214,12 @@ function ProviderWorkspace({
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-ink-950/85 backdrop-blur-xl">
+      <header className="tw-topbar">
         <div className="container-page flex h-16 items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <Brand />
             <span className="hidden h-6 w-px bg-white/10 sm:block" aria-hidden="true" />
-            <span className="hidden text-sm font-medium text-mist-300 sm:block">Provider portal</span>
+            <span className="hidden text-sm font-semibold text-mist-50 sm:block">Provider workspace</span>
           </div>
           <div className="flex items-center gap-3">
             <span className="hidden items-center gap-1.5 text-xs text-mist-400 sm:flex">
@@ -299,7 +302,7 @@ function ProviderWorkspace({
               }`}
             >
               <span
-                className={`absolute top-0.5 h-5 w-5 rounded-full bg-mist-50 shadow transition-transform ${
+                className={`absolute top-0.5 h-5 w-5 rounded-full bg-ink-900 shadow transition-transform ${
                   provider?.availability ? "translate-x-6" : "translate-x-0.5"
                 }`}
               />

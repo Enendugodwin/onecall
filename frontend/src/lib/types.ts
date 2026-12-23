@@ -21,6 +21,10 @@ export interface HealthInfo {
   twilio_phone_configured: boolean;
   voice_number: string | null;
   emergency_mode: string;
+  emergency_connect_mode: string;
+  emergency_destination_label: string | null;
+  emergency_destinations_configured: number;
+  call_routing_mode: string;
   provider_search: string;
 }
 
@@ -132,6 +136,13 @@ export interface IncidentDto {
   escalation_status: string;
   simulated: boolean;
   simulation_label: string;
+  connect_mode: string;
+  connect_mode_label: string;
+  connect_status: string;
+  connect_status_label: string;
+  connect_destination_masked: string;
+  connected_at: string | null;
+  connect_updated_at: string | null;
   guidance: string[];
   acknowledged_by: string | null;
   created_at: string;
@@ -191,7 +202,52 @@ export interface OverviewDto {
   open_incidents: number;
   providers_online: number;
   providers_total: number;
+  active_routes: number;
   generated_at: string;
+}
+
+export interface DirectoryContactDto {
+  id: string;
+  display_name: string;
+  organization: string;
+  department: string;
+  category: string;
+  description: string;
+  aliases: string[];
+  phone_numbers: string[];
+  country: string;
+  is_demo: boolean;
+  active: boolean;
+  is_routable: boolean;
+}
+
+export interface CallRouteDto {
+  id: string;
+  label: string;
+  contact_id: string | null;
+  mode: string;
+  status: string;
+  status_label: string;
+  destination_masked: string;
+  caller_phone_masked: string;
+  call_id: string | null;
+  conversation_id: string | null;
+  connected_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeEntryDto {
+  id: string;
+  slug: string;
+  title: string;
+  category: string;
+  keywords: string[];
+  summary: string;
+  sms_body: string;
+  is_demo: boolean;
+  active: boolean;
 }
 
 export interface CallDto {

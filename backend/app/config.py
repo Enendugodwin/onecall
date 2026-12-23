@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from functools import lru_cache
 from urllib.parse import urlparse
 
@@ -55,6 +56,28 @@ class Settings(BaseSettings):
     )
     twilio_relay_path: str = "/ws/relay"
     twilio_connect_action_path: str = "/twiml/connect-action"
+
+    # --- Emergency connection ----------------------------------------------
+    # simulated: never contact anyone outside ONECALL (default, safest).
+    # transfer : reroute the caller's live call to the configured destination(s).
+    # bridge   : ONECALL places an outbound call to the destination(s) and joins
+    #            the responder with the caller in a conference bridge.
+    # Live modes only activate when Twilio credentials, TWILIO_PHONE_NUMBER and at
+    # least one E.164 destination are configured. Only point this at a destination
+    # you are authorised to call (e.g. your own safety desk or an agreed PSAP line).
+    emergency_connect_mode: str = "simulated"
+    emergency_destination_numbers: str = ""
+    emergency_destination_label: str = "emergency services"
+    emergency_dial_timeout_seconds: int = 25
+
+    # --- Call routing to businesses (contact directory) --------------------
+    # simulated: never transfer; the agent tells the caller routing is disabled
+    #            in this demo and reads out the directory number instead.
+    # transfer : reroute the caller's live call to the directory entry's number.
+    # bridge   : ONECALL calls the directory entry and bridges the caller.
+    # Live modes require Twilio credentials + TWILIO_PHONE_NUMBER and only route
+    # to active directory entries. Seeded demo entries carry fictional numbers.
+    call_routing_mode: str = "simulated"
 
     # --- LLM ---------------------------------------------------------------
     # auto: use OpenAI-compatible API when a key is configured, otherwise the
@@ -112,12 +135,64 @@ class Settings(BaseSettings):
         return bool(self.twilio_validate_signatures and self.twilio_auth_token)
 
     @property
+    def twilio_rest_configured(self) -> bool:
+        """True when REST credentials exist (Auth Token or API Key + secret)."""
+        return bool(
+            self.twilio_account_sid
+            and (
+                self.twilio_auth_token
+                or (self.twilio_api_key and self.twilio_api_secret)
+            )
+        )
+
+    @property
     def notifications_mode(self) -> str:
-        if self.twilio_account_sid and self.twilio_auth_token and (
-            self.twilio_phone_number
-        ):
+        if self.twilio_rest_configured and self.twilio_phone_number:
             return "twilio"
         return "simulated"
+
+    @property
+    def emergency_destinations(self) -> list[str]:
+        """Valid E.164 destinations, in the order they should be tried."""
+        result: list[str] = []
+        for candidate in (self.emergency_destination_numbers or "").split(","):
+            number = candidate.strip()
+            if number and re.fullmatch(r"\+[1-9]\d{6,14}", number) and number not in result:
+                result.append(number)
+        return result
+
+    @property
+    def emergency_connect_configured(self) -> bool:
+        mode = (self.emergency_connect_mode or "simulated").lower().strip()
+        return bool(
+            mode in ("transfer", "bridge")
+            and self.emergency_destinations
+            and self.twilio_rest_configured
+            and self.twilio_phone_number
+        )
+
+    @property
+    def resolved_emergency_connect_mode(self) -> str:
+        """``simulated`` unless a live mode is fully configured."""
+        if self.emergency_connect_configured:
+            return (self.emergency_connect_mode or "simulated").lower().strip()
+        return "simulated"
+
+    @property
+    def emergency_live(self) -> bool:
+        return self.resolved_emergency_connect_mode in ("transfer", "bridge")
+
+    @property
+    def resolved_call_routing_mode(self) -> str:
+        """``simulated`` unless Twilio is configured and a live mode was requested."""
+        mode = (self.call_routing_mode or "simulated").lower().strip()
+        if mode in ("transfer", "bridge") and self.twilio_rest_configured and self.twilio_phone_number:
+            return mode
+        return "simulated"
+
+    @property
+    def call_routing_live(self) -> bool:
+        return self.resolved_call_routing_mode in ("transfer", "bridge")
 
     @property
     def effective_llm_mode(self) -> str:
@@ -131,6 +206,34 @@ class Settings(BaseSettings):
 
     def validate_for_environment(self) -> None:
         """Log warnings for unsafe production configuration."""
+        requested = (self.emergency_connect_mode or "simulated").lower().strip()
+        if requested in ("transfer", "bridge") and not self.emergency_connect_configured:
+            logger.warning(
+                "EMERGENCY_CONNECT_MODE=%s was requested but Twilio credentials, "
+                "TWILIO_PHONE_NUMBER and valid EMERGENCY_DESTINATION_NUMBERS are not all "
+                "configured; emergency connection falls back to SIMULATED mode.",
+                requested,
+            )
+        elif self.emergency_connect_configured:
+            logger.warning(
+                "LIVE emergency connection is active (mode=%s, destination=%s). The destination "
+                "is %s. Only use destinations you are authorised to call.",
+                requested,
+                self.emergency_destination_label,
+                ", ".join(self.emergency_destinations),
+            )
+        routing_requested = (self.call_routing_mode or "simulated").lower().strip()
+        if routing_requested in ("transfer", "bridge") and not self.call_routing_live:
+            logger.warning(
+                "CALL_ROUTING_MODE=%s was requested but Twilio credentials / TWILIO_PHONE_NUMBER "
+                "are incomplete; live call routing falls back to SIMULATED.",
+                routing_requested,
+            )
+        elif self.call_routing_live:
+            logger.warning(
+                "LIVE call routing is active (mode=%s). Transfers go to numbers in the contact directory.",
+                self.resolved_call_routing_mode,
+            )
         if self.environment == "production":
             if self.jwt_secret == "dev-only-change-me" or len(self.jwt_secret) < 24:
                 logger.warning(

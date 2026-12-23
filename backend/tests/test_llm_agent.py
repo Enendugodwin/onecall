@@ -44,6 +44,10 @@ REQUIRED_TOOLS = {
     "notify_caller",
     "create_emergency_incident",
     "escalate_to_human",
+    "connect_emergency_services",
+    "search_directory",
+    "route_call_to_contact",
+    "send_information_sms",
 }
 
 
@@ -88,7 +92,7 @@ def tool_events(ctx, conversation_id):
 # ---------------------------------------------------------------------------
 def test_tool_registry_covers_required_tools_and_schemas():
     assert REQUIRED_TOOLS <= set(TOOLS)
-    assert len(TOOLS) == 19
+    assert len(TOOLS) == 23
     schemas = openai_tool_schemas()
     assert len(schemas) == len(TOOLS)
     for schema in schemas:
