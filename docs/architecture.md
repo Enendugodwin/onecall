@@ -1,0 +1,350 @@
+# ONECALL — Architecture
+
+> One Number. One Call. Help Comes to You.
+
+ONECALL is a modular monolith: a FastAPI backend (voice, agent orchestration, deterministic
+dispatch engine, bookings, providers, emergency, notifications, audit) and a Next.js frontend
+(caller landing/tracking, provider portal, operations dashboard). Everything runs from one
+`docker compose up` on a small VPS.
+
+## 1. System context
+
+```mermaid
+flowchart LR
+    Caller["Caller (phone)"] -->|PSTN call| Twilio["Twilio Voice<br/>Conversation Relay"]
+    Twilio -->|"WSS /ws/relay<br/>setup · prompt · interrupt · dtmf"| Backend["ONECALL backend<br/>(FastAPI, single process)"]
+    Twilio -->|"POST /twiml<br/>signed webhook"| Backend
+    Backend -->|"text tokens"| Twilio
+    Twilio -->|"TTS audio"| Caller
+
+    subgraph BackendApp["FastAPI modular monolith"]
+        Voice["voice/<br/>TwiML + signatures"]
+        Relay["api/relay.py<br/>Conversation Relay WS"]
+        Orch["agent/orchestrator.py<br/>emergency rules → dialogue → truth guard"]
+        LLM["agent/llm_agent.py<br/>OpenAI-compatible tool calling"]
+        Scripted["agent/scripted.py<br/>labelled local adapter"]
+        Tools["agent/tools.py<br/>19 validated tools"]
+        Dispatch["services/dispatch.py<br/>state machine · offers · fallback"]
+        Providers["services/providers.py<br/>PostGIS / haversine search"]
+        Emergency["services/emergency.py<br/>simulated escalation"]
+        Notify["services/notifications.py<br/>Twilio SMS / simulated"]
+        Hub["events.py<br/>in-process EventHub"]
+    end
+
+    Voice --> Relay
+    Relay --> Orch
+    Orch --> LLM
+    Orch --> Scripted
+    LLM --> Tools
+    Scripted --> Tools
+    Tools --> Dispatch
+    Tools --> Providers
+    Tools --> Emergency
+    Dispatch --> Notify
+    Tools --> Notify
+
+    DB[("PostgreSQL + PostGIS<br/>(SQLite in dev/tests)")] --- BackendApp
+    Backend -->|REST /api/*| Frontend["Next.js frontend<br/>/ · /track/[id] · /provider · /ops"]
+    Hub -->|"WS /ws/events"| Frontend
+    ProviderUser["Provider (browser)"] --> Frontend
+    OpsUser["Operations (browser)"] --> Frontend
+    Notify -.->|"SMS confirmation + tracking link"| Caller
+```
+
+## 2. Repository layout
+
+```
+onecall/
+├── backend/
+│   ├── app/
+│   │   ├── main.py            FastAPI factory, middleware (CORS, rate limit, security headers), lifespan
+│   │   ├── config.py          pydantic-settings configuration (env vars / .env)
+│   │   ├── context.py         AppContext: engine, session factory, hub, sender, orchestrator
+│   │   ├── database.py        engine/session helpers (SQLite + PostgreSQL)
+│   │   ├── models.py          SQLAlchemy ORM models (16 tables)
+│   │   ├── enums.py           statuses, labels, service categories, simulation notice
+│   │   ├── security.py        scrypt password hashing, JWT create/decode
+│   │   ├── events.py          EventHub pub/sub for WebSocket live updates
+│   │   ├── sweeper.py         background offer-expiry / fallback loop
+│   │   ├── seed.py            clearly-labelled Lagos demo data
+│   │   ├── agent/
+│   │   │   ├── rules.py       deterministic emergency detection, intent classification, yes/no
+│   │   │   ├── tools.py       typed tool registry (19 tools) + ToolContext
+│   │   │   ├── llm_agent.py   hosted-LLM tool-calling loop (OpenAI-compatible)
+│   │   │   ├── scripted.py    deterministic telephone dialogue adapter (no key required)
+│   │   │   └── orchestrator.py emergency-first orchestration + reply truth guard
+│   │   ├── services/
+│   │   │   ├── providers.py   PostGIS/haversine discovery, eligibility, ranking, quotes
+│   │   │   ├── dispatch.py    booking state machine, offers, fallback, tracking, serialisation
+│   │   │   ├── emergency.py   incidents, simulated escalation, acknowledge/close
+│   │   │   ├── location.py    Lagos gazetteer geocoding
+│   │   │   ├── notifications.py  Twilio SMS / simulated sender, message templates
+│   │   │   └── audit.py       append-only audit events
+│   │   ├── voice/
+│   │   │   ├── twiml.py       <Connect><ConversationRelay> TwiML builders
+│   │   │   └── signatures.py  X-Twilio-Signature validation (HTTP + WebSocket)
+│   │   └── api/               auth, provider, ops, caller, voice, relay, health routers
+│   ├── alembic/               migrations (initial schema; enables PostGIS on PostgreSQL)
+│   ├── tests/                 115 pytest tests (unit, integration, API, WebSocket, E2E)
+│   ├── Dockerfile
+│   ├── requirements.txt / requirements-dev.txt
+│   └── pytest.ini
+├── frontend/
+│   └── src/
+│       ├── app/               / (landing), /track/[id], /provider, /ops
+│       ├── components/        CallerTracking, ProviderPortal, OpsDashboard, shared UI
+│       └── lib/               typed API client, hooks (polling, live WS, session), formatting
+├── infrastructure/nginx/onecall.conf
+├── docs/                      architecture, security, deployment, demo-script, testing, dev-log
+├── docker-compose.yml         db (postgis) + backend + frontend + nginx
+├── .env.example
+├── LICENSE                    MIT
+└── README.md
+```
+
+## 3. Technology stack
+
+| Layer | Technology |
+| --- | --- |
+| Voice platform | Twilio Programmable Voice + **Conversation Relay** (real-time STT/TTS + WebSocket) |
+| Backend | Python 3.12, FastAPI 0.168, Pydantic 2, SQLAlchemy 2.1, Alembic |
+| AI | OpenAI-compatible chat-completions with function calling (`openai` SDK); deterministic rules + guard; labelled scripted adapter when no key is configured |
+| Database | PostgreSQL 16 + PostGIS (`ST_DistanceSphere` radius filtering); SQLite for development/tests |
+| Frontend | Next.js 16 (App Router, standalone output), React 19, TypeScript, Tailwind CSS 4 |
+| Realtime | WebSockets: Conversation Relay (`/ws/relay`) and dashboard events (`/ws/events`) |
+| Notifications | Twilio SMS when credentials are configured, otherwise a recorded *simulated* sender |
+| Infra | Docker Compose, Nginx reverse proxy, health checks, single uvicorn worker |
+
+## 4. Data model
+
+SQLAlchemy models in `app/models.py`; UUID string primary keys; naive-UTC timestamps (serialised
+with `Z`). Alembic migration `alembic/versions/*_initial_onecall_schema.py`.
+
+| Table | Purpose |
+| --- | --- |
+| `users` | Portal logins: `admin`, `operations`, `provider` (linked to `providers.id`) roles |
+| `callers` | Caller identity keyed by phone number |
+| `providers` | Business name, category, location (lat/lon), radius, verification status/label, account status, availability, rating, completed jobs, `is_demo` |
+| `provider_services` | Service type, stored price (minor units / kobo), currency, quote method, default ETA |
+| `service_requests` | Caller's request + recorded approval (`approval_status`, approved provider/amount/eta) |
+| `quotes` | Quote snapshot for the approved provider |
+| `bookings` | Booking lifecycle state, reference (`OC-XXXXXX`), quote/ETA, provider, idempotency key |
+| `provider_offers` | Each offer sent to a provider (sequence, status, expiry, response) — unique per booking+provider |
+| `dispatch_events` | **Immutable** append-only log of every request/booking/offer/escalation event |
+| `emergency_incidents` | Kind, description, location, guidance, `simulated`, escalation status, operator ack/close |
+| `notifications` | Every SMS attempt with status (`sent` / `failed` / `simulated`) and provider message id |
+| `calls` | Twilio call session (`twilio_call_sid`, from/to, status, timestamps) |
+| `conversations` | JSON conversation state per call (flow, location, candidates, booking id, ...) |
+| `conversation_events` | Transcript + tool calls + system events per conversation |
+| `audit_events` | Security-relevant audit trail (logins, availability, accept/decline, cancellations, verification) |
+
+`provider_service_areas` and `provider_availability` from the planning notes are folded into
+`providers` (lat/lon + `service_radius_km`, `availability` + `available_since`) for the MVP.
+
+## 5. Booking lifecycle (deterministic state machine)
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> PENDING_CALLER_APPROVAL
+    PENDING_CALLER_APPROVAL --> APPROVED: caller approved quote
+    PENDING_CALLER_APPROVAL --> REJECTED: caller declined
+    APPROVED --> OFFERED_TO_PROVIDER: offer sent
+    OFFERED_TO_PROVIDER --> PROVIDER_ACCEPTED: provider accepts (portal)
+    OFFERED_TO_PROVIDER --> OFFERED_TO_PROVIDER: provider declines / offer expires → next provider
+    OFFERED_TO_PROVIDER --> EXPIRED: no suitable provider left
+    PROVIDER_ACCEPTED --> PROVIDER_EN_ROUTE
+    PROVIDER_EN_ROUTE --> PROVIDER_ARRIVED
+    PROVIDER_ARRIVED --> IN_PROGRESS
+    IN_PROGRESS --> COMPLETED
+    DRAFT --> CANCELLED
+    PENDING_CALLER_APPROVAL --> CANCELLED
+    APPROVED --> CANCELLED
+    OFFERED_TO_PROVIDER --> CANCELLED
+    PROVIDER_ACCEPTED --> CANCELLED
+    PROVIDER_EN_ROUTE --> CANCELLED
+    PROVIDER_ARRIVED --> CANCELLED
+    IN_PROGRESS --> CANCELLED
+```
+
+`ALLOWED_TRANSITIONS` in `app/services/dispatch.py` rejects every other transition with
+`invalid_transition`. Each transition writes a `dispatch_events` row and publishes a live event.
+
+### Enforced rules
+
+- **Caller approval is a database fact.** `send_provider_offer` refuses unless
+  `service_requests.approval_status == "approved"` **and** the approved provider and amount match the
+  offer (`caller_approval_required` / `approval_mismatch`). The LLM cannot skip this.
+- **Offer ≠ acceptance.** A booking stays `OFFERED_TO_PROVIDER` until the provider portal calls
+  `accept_offer`, which writes `provider_accepted`, sets `accepted_at`, and only then sends the caller
+  the confirmation SMS.
+- **Idempotency.** One booking per service request; offers are unique per (booking, provider);
+  `send_provider_offer` and `create_service_request` accept idempotency keys.
+- **Timeout & fallback.** `expire_overdue_offers` (run by the sweeper every `SWEEPER_INTERVAL_SECONDS`)
+  expires overdue offers and offers the job to the next-ranked eligible provider. Declines trigger the
+  same fallback immediately. When no providers remain the booking becomes `EXPIRED`, the service
+  request is marked `escalated`, the caller is notified and an operator escalation event is recorded.
+
+### Provider discovery & ranking (`app/services/providers.py`)
+
+Candidates must be: offering the service type, `verification_status == verified`,
+`account_status == active`, `availability == true`, and within `service_radius_km` of the caller.
+
+- **PostgreSQL:** distance and radius filtering use PostGIS
+  (`ST_DistanceSphere(ST_SetSRID(ST_MakePoint(lon, lat), 4326), ...)`); the migration enables
+  `postgis`.
+- **SQLite (dev/tests):** the same selection is computed in Python with the haversine formula.
+
+Score (lower is better):
+
+```
+score = distance_km + (5 - rating) * 3 - min(completed_jobs, 100) / 100
+```
+
+Ties break by distance, then name. Excluded providers: offline, pending verification, suspended.
+
+## 6. AI orchestration
+
+```
+caller text ──► record conversation event
+                    │
+              deterministic emergency rules (regex, no LLM)
+                    │ emergency?  ──► emergency workflow immediately (guidance + incident + escalation)
+                    ▼ no
+   effective mode = scripted  ──► ScriptedAgent (rules-driven dialogue, same tools)
+   effective mode = openai    ──► LLMAgent tool-calling loop (max 6 iterations, 8 s timeout)
+                    │ exception / timeout / empty → fall back to ScriptedAgent for this turn
+                    ▼
+              truth & safety guard (guard_reply)
+                    │  • blocks "provider accepted / on the way" unless DB status ≥ PROVIDER_ACCEPTED
+                    │  • forces the simulation disclosure on emergency replies
+                    ▼
+              record agent event + send text tokens over WebSocket
+```
+
+- **`LLM_MODE=auto`** uses the hosted LLM when `OPENAI_API_KEY` is set, otherwise the **labelled
+  local scripted adapter**. `LLM_MODE=scripted` forces the local adapter; `openai` requires the key.
+- The system prompt (`agent/llm_agent.py`) states the workflow and hard rules (prices from tools only,
+  approval before offers, never claim acceptance before the DB confirms it, demo-provider labels,
+  emergency honesty, call `112`).
+- Every LLM tool call is validated with Pydantic and executed by the deterministic backend. Tool
+  results are appended as `tool` messages; the loop ends when the model returns plain content.
+- **`guard_reply`** (deterministic, post-generation) protects against prompt drift or a misbehaving
+  model: acceptance claims without a matching database event are replaced with an honest "still
+  waiting" reply; emergency replies mentioning emergency services must carry the simulated-escalation
+  notice.
+
+### Tool catalogue (`app/agent/tools.py`)
+
+| Tool | Responsibility |
+| --- | --- |
+| `classify_request` | Service + info intent classification |
+| `detect_emergency` | Emergency detection + approved guidance |
+| `capture_location` / `confirm_location` | Geocode caller words against the Lagos gazetteer; confirm/correct |
+| `search_providers` | Verified, active, available, in-radius providers ranked |
+| `check_provider_availability` | Availability / verification check for one provider |
+| `retrieve_provider_details` | Public provider details |
+| `get_service_quote` | Stored price, ETA estimate, quote method (never invented) |
+| `create_service_request` | Create/update the pending request (idempotent) |
+| `record_caller_approval` | Record explicit caller approval/decline of a named provider + amount |
+| `send_provider_offer` | Create booking (approval required) and send offer; does **not** mean accepted |
+| `accept_service_request` / `decline_service_request` | Provider-authenticated only (portal actions) |
+| `track_service_request` | Truthful current status from the database |
+| `cancel_service_request` | Cancel an open booking (cancels open offers, notifies caller) |
+| `notify_caller` | Send SMS via Twilio or the recorded simulated sender |
+| `create_emergency_incident` / `update_emergency_location` | High-priority simulated incident |
+| `escalate_to_human` | Queue a human escalation event for the operations dashboard |
+
+## 7. Voice integration (Twilio Conversation Relay)
+
+**Chosen integration:** `<Connect><ConversationRelay>` (accepted by the hackathon rules alongside
+Agent Connect, Media Streams and Elastic SIP Trunking). Twilio Agent Connect was evaluated as well:
+its Python SDK (`twilio-agent-connect`) is middleware on top of Conversation Relay plus Twilio
+Conversation Orchestrator and Memory services, which require extra provisioned resources
+(`TWILIO_CONVERSATION_CONFIGURATION_ID`, memory store) and a service-setup wizard. Direct
+Conversation Relay needs only the phone number, the AI addendum acceptance and a public HTTPS/WSS
+URL, gives full control over latency and state, and leaves the door open to wrapping the same
+`Orchestrator.handle_turn` with TAC later.
+
+### Call flow
+
+1. Caller dials the Twilio number. Twilio `POST`s to `/twiml` (signature validated).
+2. `/twiml` returns:
+   ```xml
+   <Response><Connect action="https://<host>/twiml/connect-action">
+     <ConversationRelay url="wss://<host>/ws/relay" welcomeGreeting="..." language="en-US"
+        ttsProvider="Google" voice="en-US-Chirp3-HD-Aoede" transcriptionProvider="Deepgram"
+        interruptible="speech" hints="...">
+       <Parameter name="callerNumber" value="+234..."/>
+     </ConversationRelay>
+   </Connect></Response>
+   ```
+3. Twilio opens `wss://<host>/ws/relay` (signature in `X-Twilio-Signature`, validated when
+   `TWILIO_VALIDATE_SIGNATURES=true` and an auth token is configured).
+4. `setup` → upsert `callers`, `calls`, `conversations` (by `callSid`; a reconnect reuses the
+   existing conversation).
+5. `prompt` messages are accumulated while `last=false`; on `last=true` the utterance runs in a
+   worker thread (`asyncio.to_thread`) so the event loop stays responsive. The reply is split into
+   sentences and sent as `text` tokens with `interruptible/preemptible` and `last=true` on the final
+   token.
+6. `interrupt` cancels the in-flight reply task and records `caller_interrupted`.
+7. `dtmf` digits `1`/`2` map to "yes"/"no" (handy for approval).
+8. `error` messages are logged. Unknown/malformed JSON is ignored.
+9. Disconnect marks the call `completed`, records an audit event and emits `call.ended`.
+
+### Emergency workflow (`app/services/emergency.py`)
+
+- Deterministic regex rules detect medical, fire, accident, safety and rescue emergencies before any
+  LLM call and never wait for provider search, payment or ranking.
+- The caller hears the official number (`112`), concise non-diagnostic guidance, and the explicit
+  notice: *"This is a simulated escalation for the demo; ONECALL has not contacted any emergency
+  service."*
+- A high-priority `emergency_incidents` row is created (`simulated=true`, guidance stored), a human
+  escalation event is queued, and the incident appears live in the operations dashboard where an
+  operator can acknowledge and close it.
+- No fake emergency calling is implemented. Real integration would require agency/telecom agreements.
+
+## 8. Real-time updates
+
+`EventHub` (`app/events.py`) is an in-process pub/sub of `asyncio.Queue`s. Services publish
+`dispatch_event`, `call.started`, `call.ended`, `conversation.message`, `provider.availability` etc.
+The `/ws/events?token=<JWT>` endpoint authenticates admin/operations/provider users; providers only
+receive events whose `provider_id` matches their own. The frontend subscribes and also polls REST as
+a fallback, so a missed event is never fatal. This is why the backend runs **one uvicorn worker**;
+horizontal scaling would replace the hub with Redis pub/sub or PostgreSQL `LISTEN/NOTIFY`.
+
+## 9. Frontend
+
+| Route | Audience | Highlights |
+| --- | --- | --- |
+| `/` | Callers / judges | Value proposition, illustrative call flow, service catalogue with live demo-provider counts, trust rules, booking lookup, portal links |
+| `/track/[id]` | Caller (capability URL from SMS) | Live status, ETA, provider, quote, event timeline, self-service cancel while eligible |
+| `/provider` | Providers | Login, profile + services, availability switch, incoming offers with live countdown, accept (ETA) / decline, active jobs with next-step status buttons, history |
+| `/ops` | Admin / operations | Overview stats, live & recent calls, dispatch activity, booking list + detail with offers/timeline/cancel, emergency incidents (clearly labelled simulated) with acknowledge/close, provider directory with verification actions, audit trail |
+
+All data is fetched from the real backend; there are no hardcoded dashboard values. Design tokens
+live in `src/app/globals.css` (dark navy `ink` palette, `signal` teal accent, `warn`/`alert` tones).
+
+## 10. Key design decisions & trade-offs
+
+| Decision | Rationale |
+| --- | --- |
+| Conversation Relay directly (not TAC) | Fewer moving parts and Twilio resources, full control of state/latency, testable WebSocket protocol; rules allow it |
+| Deterministic dispatch engine separate from the LLM | Guarantees approval gating, no fabricated acceptance, valid state transitions |
+| Scripted adapter as first-class fallback | The complete lifecycle works and is testable without an API key; the LLM is an enhancement, not a single point of failure |
+| Emergency rules before the LLM | Safety and latency; model cannot suppress or delay urgent guidance |
+| Post-generation truth guard | Defence in depth against LLM hallucination |
+| SQLite for dev/tests, PostgreSQL + PostGIS in Docker | Zero-setup tests; real geographic queries in production |
+| Gazetteer geocoding | Deterministic, offline, testable Lagos demo locations; swap for a real geocoder in production |
+| Money in integer minor units (kobo) | No floating-point money bugs |
+| Single worker, in-process hub | Simplest reliable deployment on a small VPS; documented scaling path |
+
+## 11. Adding a new service category
+
+1. Add the service type to `ServiceType`, `SERVICE_CATEGORY_MAP`, `SERVICE_LABELS` (`app/enums.py`).
+2. Add keywords to `_SERVICE_KEYWORDS` in `app/agent/rules.py`.
+3. Seed providers with `provider_services` rows and a coverage radius (`app/seed.py`).
+4. Add a gazetteer entry if the area is new (`app/services/location.py`).
+5. Optionally extend the scripted adapter wording and `SERVICE_BLURBS` in the landing page.
+6. The orchestrator, tools, booking state machine, offers, notifications, portals and dashboards
+   need no changes — they are service-type agnostic.

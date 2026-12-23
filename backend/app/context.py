@@ -1,0 +1,68 @@
+"""Application context: settings, database, hub, sender, orchestrator."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from .agent.llm_agent import LLMClient
+from .agent.orchestrator import Orchestrator
+from .config import Settings
+from .database import make_engine, make_session_factory
+from .events import EventHub
+from .models import Base
+from .services.notifications import NotificationSender, build_sender
+
+
+@dataclass
+class AppContext:
+    settings: Settings
+    engine: Engine
+    session_factory: sessionmaker[Session]
+    hub: EventHub
+    sender: NotificationSender
+    orchestrator: Orchestrator
+
+    @contextmanager
+    def session(self) -> Iterator[Session]:
+        session = self.session_factory()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def emit(self, event: dict) -> None:
+        self.hub.publish(event)
+
+
+def build_context(
+    settings: Settings,
+    *,
+    llm_client: LLMClient | None = None,
+    sender: NotificationSender | None = None,
+    hub: EventHub | None = None,
+) -> AppContext:
+    settings.validate_for_environment()
+    engine = make_engine(settings.database_url)
+    if settings.auto_create_tables:
+        Base.metadata.create_all(engine)
+    session_factory = make_session_factory(engine)
+    hub = hub or EventHub()
+    sender = sender or build_sender(settings)
+    orchestrator = Orchestrator(settings, sender=sender, hub=hub, llm_client=llm_client)
+    return AppContext(
+        settings=settings,
+        engine=engine,
+        session_factory=session_factory,
+        hub=hub,
+        sender=sender,
+        orchestrator=orchestrator,
+    )

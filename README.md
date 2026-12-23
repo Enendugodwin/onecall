@@ -1,0 +1,339 @@
+# ONECALL
+
+### One Number. One Call. Help Comes to You.
+
+**A real-time, voice-powered AI service dispatcher — built for the Twilio Voice AI Hackathon
+(Track 1: Voice AI Agent), Nigeria-first.**
+
+ONECALL is not another phone chatbot. A caller dials one number, says what they need in plain
+language, confirms their location, hears a provider's price and estimated arrival, approves it out
+loud — and ONECALL sends the job to a local provider's portal and **follows through** until the
+provider accepts, tracking the job to completion.
+
+> **Demo data notice:** every provider, price, rating and arrival estimate in this repository is
+> fictional demonstration data (`(Demo)` names, `DEMO VERIFIED` labels). Emergency escalation is
+> **simulated** and is labelled as such in the voice reply and the dashboard. ONECALL never claims
+> an ambulance, police or fire service was contacted.
+
+```mermaid
+flowchart LR
+    Caller["Caller"] -->|phone call| Twilio["Twilio Voice<br/>Conversation Relay"]
+    Twilio <-->|"WSS /ws/relay"| Backend["ONECALL backend<br/>FastAPI modular monolith"]
+    Twilio -->|"POST /twiml"| Backend
+    Backend --- DB[("PostgreSQL + PostGIS<br/>(SQLite in dev/tests)")]
+    Backend <-->|REST + WS| Frontend["Next.js interfaces<br/>/ · /track/[id] · /provider · /ops"]
+    Provider["Provider"] --> Frontend
+    Ops["Operations"] --> Frontend
+    Backend -.->|"SMS confirmation + tracking link"| Caller
+```
+
+## What is implemented
+
+| Workflow | Status | Caller experience |
+| --- | --- | --- |
+| **A. Roadside assistance** (mechanic, towing) | Complete lifecycle | *"My car just broke down around Lekki-Epe Expressway…"* → safety check → location → demo providers + quote + ETA → explicit approval → offer to provider → provider accepts/declines in the portal → timeout/fallback → SMS + tracking link → job status to completion |
+| **B. Home services** (electrician, plumber, technician) | Complete lifecycle | *"I need an electrician today at Yaba."* → quote → approval → provider accepts → tracking |
+| **C. Emergency assistance** | Safety-first, **simulated escalation** | Deterministic detection before any LLM call → approved 112 guidance → high-priority incident in the ops dashboard with acknowledge/close; always labelled simulated; never claims dispatch |
+| One number, multiple needs | Scripted adapter + LLM | *"I need an electrician today, and I also want to know where I can get a nearby clinic appointment."* → handled in one call |
+| Provider failure / fallback | Complete | Provider declines or 45 s timeout → next ranked provider → caller told honestly → only confirmed after acceptance |
+
+### Three connected interfaces (all backed by real API data)
+
+- **`/` — Caller landing & tracking** — value proposition, illustrative call flow, live service
+  catalogue, trust rules, booking lookup. **`/track/[id]`** shows live status, provider, ETA, quote,
+  event timeline and self-service cancellation.
+- **`/provider` — Provider portal** — login, profile/services, availability switch, incoming offers
+  with live countdown, accept (with ETA) or decline, active jobs with next-step status buttons, job
+  history.
+- **`/ops` — Operations dashboard** — overview stats, live/recent calls, dispatch activity,
+  service-request list + detail (offers, immutable timeline, cancel), emergency incidents
+  (`SIMULATED ESCALATION` badge, acknowledge/close), provider directory with verification actions,
+  and audit trail. Live updates arrive over WebSocket with polling fallback.
+
+## What makes it different
+
+1. **The caller does not need to know who to call.** They describe the problem; ONECALL coordinates
+   the solution.
+2. **ONECALL follows through.** It does not stop at recommending a provider — it obtains the quote,
+   gets approval, sends the offer, waits for acceptance, falls back on decline/timeout, and notifies.
+3. **The backend enforces truth.** A non-emergency booking cannot be sent without recorded caller
+   approval of the named provider and amount; a provider is never described as accepted unless the
+   portal wrote that database event. A deterministic reply guard (and the emergency workflow running
+   before the LLM) protects against hallucination and prompt drift.
+
+## Verification status (2026-12-22)
+
+| Check | Result |
+| --- | --- |
+| Backend test suite (`pytest -q`) | **115 passed**, 0 failed (104 s) — Python 3.12.10, SQLite |
+| Frontend production build (`npm run build`) | **Compiled successfully**; TypeScript check passed (Next.js 16.5.3) |
+| Alembic migration on a fresh database + seed | Applied, 19 demo providers / 21 demo users created |
+| Live browser walkthrough (Chromium against running uvicorn + Next.js) | Landing, `/ops` (overview, dispatch detail, emergencies), `/provider` (login → offer → **Accept job** → active job), `/track/[id]` — all rendering real backend data |
+| Live WebSocket run against running uvicorn | Roadside, electrician (+ accept + ETA), emergency, towing decline → fallback → accept → complete, sweeper timeout fallback — all worked |
+| **Not yet verified here** | A real Twilio PSTN call (no Twilio credentials/number in this environment), hosted-LLM live calls (tested with a fake client; no API key here), PostgreSQL/PostGIS SQL path (no Docker/Postgres available; SQLite tested), Docker Compose build/run, real SMS delivery |
+
+Details and exact gaps: [`docs/testing.md`](docs/testing.md) · [`docs/dev-log.md`](docs/dev-log.md).
+
+## Quick start (local, no Docker, no credentials)
+
+Prerequisites: **Python 3.11+** (tested 3.12) and **Node 22.13+** (tested 24).
+
+### 1. Backend
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1            # Linux/macOS: . .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m app.seed                      # SQLite at backend/data/onecall.db + demo providers/accounts
+uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+### 2. Frontend
+
+```powershell
+cd frontend
+npm install
+"NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000" | Out-File -Encoding ascii .env.local   # dev cross-origin API
+npm run dev                              # http://localhost:3000
+```
+
+Open **http://localhost:3000**. The default run uses SQLite, the labelled **scripted** dialogue
+adapter (no API key needed) and **simulated** notifications. To use the hosted LLM, set
+`OPENAI_API_KEY` (+ optional `OPENAI_BASE_URL`, `LLM_MODEL`) in `backend/.env` — `LLM_MODE=auto` picks
+it up automatically.
+
+### Demo accounts
+
+Created by `python -m app.seed` (password = `DEMO_PASSWORD`, default **`OneCall-Demo-2027!`**):
+
+| Portal | Email | Notes |
+| --- | --- | --- |
+| Operations dashboard `/ops` | `ops@onecall.demo` | operations role (`admin@onecall.demo` is admin) |
+| Provider portal `/provider` | `lekki.motorcare@onecall.demo` | Lekki Motorcare (Demo) — first choice for Lekki-Epe breakdowns |
+| Provider portal `/provider` | `ajah.mechanics@onecall.demo` | Ajah Express Mechanics (Demo) — fallback provider |
+| Provider portal `/provider` | `powerfix.electricians@onecall.demo` | Lekki PowerFix Electricians (Demo) |
+| Provider portal `/provider` | `yaba.volt@onecall.demo` | Yaba Volt Electric (Demo) |
+| Provider portal `/provider` | `lekki.towing@onecall.demo` / `ajah.towing@onecall.demo` | Towing providers |
+
+Every demo provider has an account named `<login>@onecall.demo`; see `backend/app/seed.py`.
+
+### Try the voice flow without a phone
+
+Speak the Conversation Relay WebSocket protocol exactly like Twilio does:
+
+```bash
+python infrastructure/scripts/simulate_call.py --scenario roadside
+# scenarios: roadside, electrician, multi_intent, emergency, fallback
+```
+
+Then open a second terminal or browser to `/provider` and accept the offer within 45 seconds (or
+watch it fall back to Ajah Express Mechanics automatically), and watch `/ops` update live.
+
+### Run the tests
+
+```bash
+cd backend && python -m pytest -q          # 115 passed
+cd frontend && npm run typecheck && npm run build
+```
+
+## Connecting a real Twilio phone call
+
+Full walkthrough in [`docs/deployment.md`](docs/deployment.md) §3. In short:
+
+1. In the Twilio Console, accept the **Predictive and Generative AI/ML Features Addendum**
+   (Voice → Settings → Privacy & Security) and have a voice-capable phone number.
+2. Expose the backend publicly with HTTPS/WSS (VPS with TLS, or `ngrok http 8000` for local demos).
+3. In `backend/.env` (or root `.env` for Docker):
+
+   ```dotenv
+   PUBLIC_BASE_URL=https://your-public-host
+   TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+   TWILIO_AUTH_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+   TWILIO_PHONE_NUMBER=+1XXXXXXXXXX
+   TWILIO_VALIDATE_SIGNATURES=true
+   OPENAI_API_KEY=sk-...        # optional — enables the hosted LLM; otherwise scripted adapter
+   ```
+
+4. Point the phone number's **Voice webhook (HTTP POST)** to `https://your-public-host/twiml`.
+   `/twiml` returns `<Connect><ConversationRelay url="wss://your-public-host/ws/relay" ...>`; Twilio's
+   `X-Twilio-Signature` is validated on the webhook and on the WebSocket upgrade.
+5. Call the number. Open `/ops` and `/provider` to watch the call, approve flow and provider
+   acceptance.
+
+**Why Conversation Relay and not Agent Connect?** Twilio Agent Connect (`twilio-agent-connect`) is
+middleware on top of Conversation Relay plus Conversation Orchestrator/Memory resources that require
+extra provisioned Twilio configuration. Conversation Relay is explicitly accepted by the hackathon
+rules, keeps latency and conversation state fully under our control, and is testable offline over a
+standard WebSocket. The orchestrator is structured so TAC could wrap the same
+`Orchestrator.handle_turn` later if desired. See [`docs/architecture.md`](docs/architecture.md) §7.
+
+## Production deployment
+
+```bash
+cp .env.example .env      # fill PUBLIC_BASE_URL, JWT_SECRET, POSTGRES_PASSWORD, Twilio/LLM keys
+docker compose up -d --build
+curl -fsS http://127.0.0.1:8080/api/health
+```
+
+The stack is `db` (PostGIS 16) + `backend` (Alembic migrate → seed → uvicorn, single worker) +
+`frontend` (Next.js standalone) + `nginx` (one origin: `/`, `/api/`, `/twiml`, `/voice/`, `/ws/`).
+Put TLS in front (Caddy, certbot-nginx, or a cloud load balancer) — Twilio needs HTTPS/WSS.
+Step-by-step VPS notes (including Oracle Cloud Always Free), backups, monitoring and troubleshooting
+are in [`docs/deployment.md`](docs/deployment.md). Docker was not available in the build environment,
+so the images/Compose file are provided but not yet built here.
+
+## Architecture at a glance
+
+```
+Caller ──phone──► Twilio Conversation Relay ──WSS /ws/relay──► ONECALL backend (FastAPI)
+                                                                   │
+                 ┌─────────────── agent/orchestrator.py ─────────────┐
+                 │ 1. deterministic emergency rules (no LLM)         │
+                 │ 2. hosted LLM tool-calling  ⇄  scripted adapter   │
+                 │ 3. reply truth & safety guard                     │
+                 └───────────────────────┬────────────────────────────┘
+                                         │ 19 typed tools (Pydantic validated)
+             providers.py (PostGIS / haversine) · dispatch.py (state machine, offers,
+             fallback, events) · emergency.py · notifications.py · audit.py
+                                         │
+       PostgreSQL + PostGIS  ·  Twilio SMS  ·  EventHub ──WS /ws/events──► Next.js (/ops, /provider, /track)
+```
+
+- **Backend:** Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, `openai` SDK (any
+  OpenAI-compatible endpoint), `twilio`.
+- **Database:** PostgreSQL 16 + PostGIS in production; SQLite for dev/tests. 16 tables including
+  `providers`, `provider_services`, `service_requests`, `quotes`, `bookings`, `provider_offers`,
+  `dispatch_events` (immutable), `emergency_incidents`, `notifications`, `calls`, `conversations`,
+  `conversation_events`, `audit_events`.
+- **Frontend:** Next.js 16 (App Router, standalone), React 19, TypeScript, Tailwind CSS 4 —
+  dark-navy/teal design tokens, responsive, accessible labels/switches/tabs, reduced-motion support.
+- **Booking lifecycle:** `DRAFT → PENDING_CALLER_APPROVAL → APPROVED → OFFERED_TO_PROVIDER →
+  PROVIDER_ACCEPTED → PROVIDER_EN_ROUTE → PROVIDER_ARRIVED → IN_PROGRESS → COMPLETED` (plus
+  `CANCELLED`, `REJECTED`, `EXPIRED`); invalid transitions rejected; every step logged.
+- **Provider ranking:** verified + active + available + within service radius, scored by distance,
+  rating and capped completed jobs.
+- **Emergency workflow:** deterministic regex detection → approved non-diagnostic guidance with
+  **112** → incident created (`simulated=true`) → human escalation event → operator
+  acknowledge/close in `/ops`. Never blocked by provider search, payment or ranking.
+
+Deep dive: [`docs/architecture.md`](docs/architecture.md) — diagrams, data model, tool catalogue,
+WebSocket protocol, design decisions, how to add new service categories.
+
+## Repository layout
+
+```
+.
+├── backend/
+│   ├── app/
+│   │   ├── agent/          rules, tools (19), llm_agent, scripted adapter, orchestrator + guard
+│   │   ├── api/            auth, provider, ops, caller, voice, relay (Conversation Relay WS), health
+│   │   ├── services/       providers, dispatch, emergency, location, notifications, audit
+│   │   ├── voice/          TwiML builders, Twilio signature validation
+│   │   ├── main.py · config.py · context.py · models.py · enums.py · security.py
+│   │   ├── events.py · sweeper.py · seed.py · database.py · timeutil.py
+│   ├── alembic/            initial migration (enables PostGIS on PostgreSQL)
+│   ├── tests/              115 pytest tests + E2E roadside booking
+│   ├── Dockerfile · requirements.txt · requirements-dev.txt · pytest.ini · alembic.ini
+├── frontend/
+│   ├── src/app/            / (landing), /track/[id], /provider, /ops, globals.css
+│   ├── src/components/     CallerTracking, ProviderPortal, OpsDashboard, shared UI, icons
+│   ├── src/lib/            types, API client, formatting, polling/live-WS/session hooks
+│   ├── Dockerfile · package.json · tsconfig.json · next.config.ts · postcss.config.mjs
+├── infrastructure/
+│   ├── nginx/onecall.conf
+│   └── scripts/simulate_call.py     drive a Conversation Relay call without Twilio
+├── docs/                   architecture · security · deployment · demo-script · testing · dev-log · devpost-submission
+├── docker-compose.yml · .env.example · LICENSE (MIT) · README.md
+```
+
+## API overview
+
+| Area | Endpoints |
+| --- | --- |
+| Voice (Twilio) | `POST /twiml`, `POST /twiml/connect-action`, `POST /voice/status`, `WS /ws/relay` |
+| Live events | `WS /ws/events?token=<JWT>` (ops/admin all events; providers only their own) |
+| Auth | `POST /api/auth/login`, `GET /api/auth/me` |
+| Provider portal (`provider` role) | `GET /api/provider/profile`, `PATCH /api/provider/availability`, `GET /api/provider/offers`, `POST /api/provider/offers/{id}/accept`, `POST /api/provider/offers/{id}/decline`, `GET /api/provider/jobs`, `POST /api/provider/jobs/{id}/status` |
+| Operations (`operations`/`admin`) | `GET /api/ops/overview`, `/bookings`, `/bookings/{id}`, `POST /bookings/{id}/cancel`, `/incidents`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/close`, `/providers`, `POST /providers/{id}/verification`, `/calls`, `/events`, `/audit` |
+| Caller (public, capability URL) | `GET /api/caller/catalog`, `GET /api/caller/bookings/{booking_id}`, `POST /api/caller/bookings/{booking_id}/cancel` |
+| Health | `GET /api/health`, `GET /healthz`, interactive docs at `/api/docs` |
+
+## Configuration
+
+All settings are environment variables (see [`.env.example`](.env.example) for the annotated list).
+The essentials:
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `DATABASE_URL` | SQLAlchemy URL (`sqlite:///./data/onecall.db` dev; Compose builds a PostgreSQL URL) | SQLite file |
+| `PUBLIC_BASE_URL` | Public HTTPS origin used for TwiML URLs, WebSocket URL, tracking links, signature validation | `http://localhost:8000` |
+| `JWT_SECRET` | Signs portal JWTs (≥ 32 random chars in production) | dev placeholder |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | Voice webhooks + SMS; auth token also enables signature validation | empty |
+| `TWILIO_VALIDATE_SIGNATURES` | Validate `X-Twilio-Signature` on `/twiml`, `/voice/status`, `/ws/relay` | `true` (active only when auth token set) |
+| `TWILIO_TTS_PROVIDER`, `TWILIO_VOICE`, `TWILIO_TRANSCRIPTION_PROVIDER`, `TWILIO_LANGUAGE`, `TWILIO_WELCOME_GREETING` | Conversation Relay voice settings | `Google`, `en-US-Chirp3-HD-Aoede`, `Deepgram`, `en-US` |
+| `LLM_MODE` | `auto` \| `scripted` \| `openai` | `auto` |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `LLM_MODEL` | Hosted LLM (any OpenAI-compatible chat-completions endpoint) | empty / `gpt-4o-mini` |
+| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_TOOL_ITERATIONS` | Tool-loop limits; timeout falls back to scripted adapter | `8`, `6` |
+| `OFFER_TIMEOUT_SECONDS`, `SWEEPER_INTERVAL_SECONDS` | Provider acceptance window and fallback sweeper cadence | `45`, `2` |
+| `DEMO_PASSWORD`, `SEED_DEMO_DATA` | Password for seeded demo accounts; set `SEED_DEMO_DATA=false` to skip demo data | `OneCall-Demo-2027!`, `true` |
+| `CORS_ORIGINS` | Comma-separated allow-list for cross-origin browser access (empty = same-origin only) | localhost dev origins |
+| `RATE_LIMIT_PER_MINUTE`, `LOGIN_RATE_LIMIT_PER_MINUTE` | Per-IP in-process limits | `600`, `20` |
+
+## Testing
+
+```bash
+cd backend && python -m pytest -q     # 115 tests: rules, providers, state machine, dispatch/fallback,
+                                      # scripted dialogue, emergencies, LLM tool loop + misbehaving-LLM
+                                      # guard, signatures, RBAC/IDOR, notifications, Relay WS, REST, E2E
+```
+
+Full inventory, mapping to the hackathon testing strategy, and what is not covered offline:
+[`docs/testing.md`](docs/testing.md).
+
+## Safety, trust and security
+
+- Emergency detection and guidance are deterministic and run **before** the LLM; escalations are
+  simulated and always labelled; no emergency agency is ever contacted.
+- Non-emergency bookings require explicit approval of the provider and quoted amount, enforced in the
+  backend; duplicate prevention via idempotency and unique constraints; immutable event log.
+- Twilio webhook/WebSocket signatures validated; JWT auth with RBAC (`admin`, `operations`,
+  `provider`); provider scoping prevents IDOR; caller tracking uses unguessable capability URLs and a
+  masked public projection; scrypt password hashing; rate limiting; security headers; audited
+  logins/actions; secrets only via environment.
+- Demo data is clearly labelled everywhere; no real provider partnerships are implied.
+
+Threat model, controls and the production hardening checklist: [`docs/security.md`](docs/security.md).
+
+## Demo script & submission
+
+[`docs/demo-script.md`](docs/demo-script.md) contains the four reproducible demonstrations (roadside
+rescue, home services, simulated emergency, provider failure/fallback), the three-minute video
+storyboard, and the submission checklist with honest status. A Devpost description draft is in
+[`docs/devpost-submission.md`](docs/devpost-submission.md).
+
+### Submission status at a glance
+
+- ✅ Working application (voice protocol, 19 tools, dispatch engine, provider portal, operations
+  dashboard, caller tracking, automated tests, Docker/Compose/Nginx, docs, MIT license)
+- ☐ **Needs accounts/infrastructure (not done here):** create + push the public GitHub repo, connect a
+  real Twilio number and test live calls, deploy the Compose stack to a public VPS with TLS, record
+  and upload the under-3-minute YouTube demo, submit on Devpost, request the promo credit before the
+  deadline.
+
+## Known limitations
+
+- Location capture resolves a 16-place Lagos gazetteer (demo areas); unknown addresses are asked
+  again. Swap `app/services/location.py` for a real geocoder.
+- Emergency escalation is simulated by design; real dispatch requires authorised agency/telecom
+  integration.
+- The scripted adapter supports one active service request plus queued informational intents; the
+  hosted-LLM path is more flexible.
+- Single uvicorn worker with an in-process live-event hub and in-memory rate limiter (suitable for a
+  small VPS; scale-out notes in `docs/architecture.md`).
+- PostgreSQL/PostGIS SQL path, live Twilio audio, hosted-LLM behaviour and the Docker images still
+  need a verification pass on real infrastructure.
+
+## License
+
+[MIT](LICENSE) © 2026 ONECALL contributors.

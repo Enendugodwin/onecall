@@ -1,0 +1,92 @@
+name: onecall
+
+# ONECALL — single-host deployment for a small VPS (e.g. Oracle Cloud Always Free).
+# Copy .env.example to .env, fill it in, then:  docker compose up -d --build
+# Exposed port: ONECALL_HTTP_PORT (default 8080). Put TLS in front of it.
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-onecall}
+      POSTGRES_USER: ${POSTGRES_USER:-onecall}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - onecall_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-onecall}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-onecall}
+      AUTO_CREATE_TABLES: "false"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-720}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-OneCall-Demo-2027!}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      OFFER_TIMEOUT_SECONDS: ${OFFER_TIMEOUT_SECONDS:-45}
+      SWEEPER_INTERVAL_SECONDS: ${SWEEPER_INTERVAL_SECONDS:-2}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
+      LOGIN_RATE_LIMIT_PER_MINUTE: ${LOGIN_RATE_LIMIT_PER_MINUTE:-20}
+      # Twilio Voice
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_API_KEY: ${TWILIO_API_KEY:-}
+      TWILIO_API_SECRET: ${TWILIO_API_SECRET:-}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-}
+      TWILIO_VALIDATE_SIGNATURES: ${TWILIO_VALIDATE_SIGNATURES:-true}
+      TWILIO_TTS_PROVIDER: ${TWILIO_TTS_PROVIDER:-Google}
+      TWILIO_VOICE: ${TWILIO_VOICE:-en-US-Chirp3-HD-Aoede}
+      TWILIO_TRANSCRIPTION_PROVIDER: ${TWILIO_TRANSCRIPTION_PROVIDER:-Deepgram}
+      TWILIO_LANGUAGE: ${TWILIO_LANGUAGE:-en-US}
+      TWILIO_WELCOME_GREETING: ${TWILIO_WELCOME_GREETING:-Thanks for calling ONECALL. Tell me what you need help with.}
+      # LLM (OpenAI-compatible). Leave OPENAI_API_KEY empty to use the local scripted adapter.
+      LLM_MODE: ${LLM_MODE:-auto}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-8}
+      LLM_MAX_TOOL_ITERATIONS: ${LLM_MAX_TOOL_ITERATIONS:-6}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+    expose:
+      - "3000"
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "${ONECALL_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./infrastructure/nginx/onecall.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+      - frontend
+    restart: unless-stopped
+
+volumes:
+  onecall_pgdata:
