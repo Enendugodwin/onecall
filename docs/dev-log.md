@@ -52,6 +52,9 @@
 - **Verified in Chromium:** `/demo` "Text a long address mid-call" scenario; interactive call →
   "Text ONECALL" (bubble labelled CALLER · TEXT MESSAGE, linked SMS shown in live state) → "I've
   texted you my address." → ONECALL searched Yaba and offered Yaba Pipeworks Plumbing (Demo).
+- **GitHub:** public repository created and `main` pushed —
+  <https://github.com/Enendugodwin/onecall> (129 tracked files; full history scanned — no `.env`,
+  databases, `.venv` or Twilio secrets committed; `.env.example` holds placeholders only).
 
 ### Still outstanding
 

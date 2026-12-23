@@ -205,7 +205,7 @@ Recording checklist:
 | Register for the Twilio Voice AI Hackathon on Devpost | ☐ To do by you (account action) |
 | Twilio integration (Conversation Relay implemented and protocol-tested) | ✅ Code complete, tested with a simulated Twilio WebSocket client — ☐ not yet verified against a live Twilio call (needs your Twilio credentials/number) |
 | Live phone number configured | ☐ Needs Twilio account + public HTTPS/WSS URL (`docs/deployment.md` §3); voice webhook → `/twiml`, Messaging webhook → `/twilio/sms` |
-| Public source repository | ☐ Code is committed locally with git; create the public GitHub repo and push (`gh repo create` or GitHub UI) |
+| Public source repository | ✅ Public at <https://github.com/Enendugodwin/onecall> (MIT, pushed 2026-12-23; history scanned — no `.env`, databases or secrets tracked) |
 | Open-source license at repo root | ✅ MIT (`LICENSE`) |
 | README with setup, architecture, features, env vars, tests | ✅ `README.md` + `docs/` |
 | Architecture diagram | ✅ Mermaid diagrams in `docs/architecture.md` |

@@ -1,7 +1,8 @@
 # ONECALL — Devpost submission draft
 
-> Replace the bracketed placeholders once the public repository, hosted URL, phone number and demo
-> video exist. Everything below reflects what the code actually does.
+> The public repository now exists at <https://github.com/Enendugodwin/onecall>. Replace the
+> remaining bracketed placeholders (hosted URL, phone number, demo video) once they exist.
+> Everything below reflects what the code actually does.
 
 ## Title
 
@@ -153,7 +154,7 @@ tell the truth about the status at every step.
 
 ## Links (fill in before submitting)
 
-- Public repository: `<https://github.com/…>` (MIT)
+- Public repository: <https://github.com/Enendugodwin/onecall> (MIT)
 - Hosted app: `<https://onecall.example.com>` (operations dashboard `/ops`, provider portal `/provider`)
 - Judges' phone number: `<+1…>`
 - Demo video (YouTube, < 3 min): `<https://youtu.be/…>`

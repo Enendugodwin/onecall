@@ -5,6 +5,8 @@
 **A real-time, voice-powered AI service dispatcher — built for the Twilio Voice AI Hackathon
 (Track 1: Voice AI Agent), Nigeria-first.**
 
+**Public repository:** [github.com/Enendugodwin/onecall](https://github.com/Enendugodwin/onecall) · MIT
+
 ONECALL is not another phone chatbot. A caller dials one number, says what they need in plain
 language, confirms their location, hears a provider's price and estimated arrival, approves it out
 loud — and ONECALL sends the job to a local provider's portal and **follows through** until the
@@ -372,7 +374,8 @@ description draft is in [`docs/devpost-submission.md`](docs/devpost-submission.m
   dashboard including live connections/routing/knowledge, caller tracking, government guides,
   SMS directions/tracking links, texts during a call, personal-assistant memory, Demo Mode,
   184 automated tests, Docker/Compose/Nginx, docs, MIT license)
-- ☐ **Needs accounts/infrastructure (not done here):** create + push the public GitHub repo, connect a
+- ✅ **Public GitHub repository:** <https://github.com/Enendugodwin/onecall> (MIT, `main` pushed 2026-12-23; no secrets/databases tracked).
+- ☐ **Needs accounts/infrastructure (not done here):** connect a
   real Twilio number and test live calls, deploy the Compose stack to a public VPS with TLS, record
   and upload the under-3-minute YouTube demo, submit on Devpost, request the promo credit before the
   deadline.
